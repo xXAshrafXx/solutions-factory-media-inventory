@@ -46,4 +46,9 @@ Run the build again after any change – the site in `dist/` is generated, never
 The address bar follows the presentation, so you can send a link straight to one location (`…/#/D-012`), an area (`…/#/area/Maadi`) or the map (`…/#/map`).
 
 ## Map on every device
-The main map (MapLibre) needs WebGL 2. Browsers without it (old or office PCs with graphics acceleration off, some older phones) automatically get a lighter backup map (`app/maplite.js` + `vendor/leaflet-lite.js`) with the same pins and clicks, so every visitor sees a map.
+The main map (MapLibre) needs WebGL 2 on a real graphics card. Visitors automatically get a lighter backup map (`app/maplite.js` + `vendor/leaflet-lite.js`, same pins and clicks) when:
+- the browser has no WebGL 2 (old browsers, graphics acceleration off, some older phones);
+- WebGL only runs in software (no graphics driver, remote desktop, virtual machines) – the fast map would freeze the page there;
+- the browser loses the graphics card while the map is open (driver reset, waking from sleep, too many tabs) and does not get it back within 3 seconds.
+
+To see the backup map on your own PC, open the site with `?lite` at the end of the address (e.g. `http://localhost:8080/?lite#/map`).

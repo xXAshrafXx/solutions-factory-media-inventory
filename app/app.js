@@ -72,10 +72,33 @@ function pdfLib() { return loadScript(ASSET.pdfjs); }
 var MAP = null, mapReady = null, mapMode = "", mapShown = false, LISTS = { pts: [], ctx: [] }, hoverId = null, popup = null;
 var HOVER = matchMedia("(hover:hover) and (pointer:fine)");
 var EMPTY = { type: "FeatureCollection", features: [] };
-/* Backup map: MapLibre needs WebGL 2. Browsers without it (old or office PCs, some older phones) get the
-   lighter Leaflet map (app/maplite.js) with the same pins, so every visitor sees a map. */
-function hasGL2() { try { var c = document.createElement("canvas"); return !!(window.WebGL2RenderingContext && c.getContext("webgl2")); } catch (e) { return false; } }
-var useLite = !hasGL2(), LITE = null, liteReady = null, liteShown = false;
+/* Backup map: MapLibre needs a working, hardware-accelerated WebGL 2. Browsers without it get the lighter
+   Leaflet map (app/maplite.js) with the same pins, so every visitor sees a map. Cases covered:
+   - no WebGL 2 at all (old browsers, graphics acceleration off, some older phones)
+   - WebGL only through a software renderer (no GPU driver, remote desktop, virtual machines): it "works"
+     but is so slow that the whole page freezes, so it is treated as no WebGL
+   - the browser lost the GPU while the map was open (driver reset, sleep, too many tabs) and did not
+     give it back: see watchGL() */
+function goodGL2() {
+  try {
+    if (!window.WebGL2RenderingContext) return false;
+    var g = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    if (!g) return false;
+    var x = g.getExtension("WEBGL_debug_renderer_info"), r = x ? String(g.getParameter(x.UNMASKED_RENDERER_WEBGL)) : "";
+    var lose = g.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext();   /* free it: browsers allow only a few */
+    return !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(r);
+  } catch (e) { return false; }
+}
+var useLite = /[?&]lite\b/.test(location.search) || !goodGL2(), LITE = null, liteReady = null, liteShown = false;
+/* GPU lost while the map is open: give the browser 3 s to restore it, and check the pins came back with it */
+function watchGL(m) {
+  var t = null;
+  m.on("webglcontextlost", function () { clearTimeout(t); t = setTimeout(switchToLite, 3000); });
+  m.on("webglcontextrestored", function () {
+    clearTimeout(t);
+    m.once("idle", function () { if (MAP == m && !m.getSource("pts")) switchToLite(); else pinStars(); });
+  });
+}
 function initLite() {
   if (liteReady) return liteReady; warn(false); loadCSS(ASSET.litecss);
   liteReady = loadScript(ASSET.litejs).then(function () {
@@ -87,7 +110,7 @@ function initLite() {
 }
 function switchToLite() {
   if (useLite && liteReady) return; useLite = true;
-  try { if (MAP) MAP.remove(); } catch (e) {} MAP = null; var c = $("map"); c.innerHTML = ""; c.className = "";
+  try { if (popup) popup.remove(); if (MAP) MAP.remove(); } catch (e) {} MAP = null; popup = null; hoverId = null; var c = $("map"); c.innerHTML = ""; c.className = "";
   if (mapMode) setMap(mapMode, LISTS.pts, setMap.z, LISTS.ctx); else initLite();
 }
 function warn(on, msg) { var w = $("warn"); if (!w) return; if (msg) w.textContent = msg; w.style.display = on ? "block" : "none"; }
@@ -115,6 +138,7 @@ function initMap() {
       var m; try { m = newMap("map", {}, r[1]); } catch (e) { bad(e); return; }
       m.on("error", function (e) { var t = String(e && e.error && (e.error.message || e.error) || ""); if (/webgl/i.test(t)) bad(e); });
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+      watchGL(m);
       m.on("load", function () {
         m.addSource("ctx", { type: "geojson", data: EMPTY });
         m.addSource("pts", { type: "geojson", data: EMPTY, cluster: true, clusterRadius: 40, clusterMaxZoom: 11 });
@@ -142,7 +166,7 @@ function initMap() {
         ok(m);
       });
     });
-  }).then(function (m) { return (MAP = m); }, function (e) {
+  }).then(function (m) { if (useLite) { try { m.remove(); } catch (e) {} return null; } return (MAP = m); }, function (e) {
     console.error(e); mapReady = null;
     if (window.maplibregl) { switchToLite(); return null; }
     warn(true, "The map needs an internet connection."); return null;
