@@ -123,8 +123,9 @@ def build(xlsx, photos, out):
     css = open(f"{A}/app.css", encoding="utf-8").read().replace("__FONT_M__", "../" + fm).replace("__FONT_O__", "../" + fo).replace("__BG__", "../" + bg)
     tmpc = f"{out}/_t.css"; open(tmpc, "w", encoding="utf-8").write(css); cssA = asset("app", mini([tmpc], "css"), "css"); os.remove(tmpc)
     appjs = asset("app", mini([f"{A}/app.js"], "js"), "js")
-    mapcss = asset("map", mini([f"{V}/leaflet.css"], "css"), "css")
-    mapjs = asset("map", mini([f"{V}/map-vendor.js"], "js"), "js")
+    # MapLibre GL is already minified: copied as it is, with the site's map style appended
+    mapcss = asset("map", open(f"{V}/maplibre-gl.css", "rb").read(), "css")
+    mapjs = asset("map", open(f"{V}/maplibre-gl.js", "rb").read() + b"\n;\n" + mini([f"{A}/mapstyle.js"], "js"), "js")
     pdfjs = asset("pdf", open(f"{V}/jspdf.js", "rb").read() + b"\n;\n" + mini([f"{A}/pdf.js"], "js"), "js")
 
     data = json.dumps({"areas": [a for a in areas if any(i["area"] == a["name"] for i in items)], "items": items}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")

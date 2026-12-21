@@ -8,8 +8,8 @@ The website is built from one Excel file. Edit the Excel, run **Build**, upload 
 | `Solutions-Factory-Inventory.xlsx` | **The only file you normally edit** – one row per location |
 | `photos/` | Original photos, named in the Excel "Photos" column |
 | `build.py` | Turns the Excel + photos into the website (`dist/` and `dist.zip`) |
-| `app/` | Website code: `app.js` (slides, shortlist), `app.css` (design), `pdf.js` (shortlist PDF), `_body.html` (page markup) |
-| `vendor/` | Map library, PDF library, fonts, logo, backgrounds |
+| `app/` | Website code: `app.js` (slides, map, shortlist), `app.css` (design), `mapstyle.js` (map colours and labels), `pdf.js` (shortlist PDF), `_body.html` (page markup) |
+| `vendor/` | Map library (MapLibre GL), PDF library, fonts, logo, backgrounds |
 | `.vscode/tasks.json` | One-click tasks for VS Code |
 
 ## First time in VS Code (Windows)
@@ -26,11 +26,15 @@ The website is built from one Excel file. Edit the Excel, run **Build**, upload 
 ## Changing the design or code
 - Colours, sizes, fonts: `app/app.css` (brand orange is `--o`).
 - Slide text and behaviour: `app/app.js`.
+- Map colours, roads and labels: `app/mapstyle.js` (map data: OpenFreeMap, free, no key needed).
 - PDF layout: `app/pdf.js`.
 Run the build again after any change – the site in `dist/` is generated, never edit it directly.
 
 ## Why it is fast
 - First load is only the page, CSS, app script, fonts and one background (~400 KB).
 - Photos become WebP in two sizes (480 px thumbnails, 1280 px main), load per slide, and the next photo is preloaded.
-- The map library loads in the background after the cover; the PDF library loads only when someone downloads a PDF.
+- The map library (~300 KB compressed) loads in the background after the cover; the PDF library loads only when someone downloads a PDF.
 - Every file has a content hash in its name and browsers cache it for a year (`vercel.json`).
+
+## Links to a slide
+The address bar follows the presentation, so you can send a link straight to one location (`…/#/D-012`), an area (`…/#/area/Maadi`) or the map (`…/#/map`).

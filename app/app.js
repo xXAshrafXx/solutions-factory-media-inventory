@@ -15,7 +15,7 @@ var ALLITEMS = INV.items, AREAINFO = INV.areas;               // areas: [{name, 
 var TYPES = []; ALLITEMS.forEach(function (s) { if (TYPES.indexOf(s.type) < 0) TYPES.push(s.type); });
 var MIXED = TYPES.length > 1;
 var TYPE = "all";
-try { var tq = (location.hash.match(/^#(digital|static)$/) || [])[1]; if (tq && MIXED) TYPE = tq == "digital" ? "Digital" : "Static"; } catch (e) {}
+try { var tq = (location.search.match(/[?&]type=(digital|static)\b/) || location.hash.match(/^#(digital|static)$/) || [])[1]; if (tq && MIXED) TYPE = tq == "digital" ? "Digital" : "Static"; } catch (e) {}
 var S = [], AREAS = [], slides = [];
 function unitWord(list) { var d = list.some(function (s) { return s.type == "Digital"; }), st = list.some(function (s) { return s.type == "Static"; }); return d && st ? "location" : st ? "billboard" : "screen"; }
 function brand(list) { var d = list.some(function (s) { return s.type == "Digital"; }), st = list.some(function (s) { return s.type == "Static"; }); return d && st ? ["Outdoor", "Media"] : st ? ["Static", "Billboards"] : ["Digital LED", "Screens"]; }
@@ -62,48 +62,159 @@ function loadCSS(href) { if (loaded[href]) return; loaded[href] = 1; var l = doc
 function mapLib() { loadCSS(ASSET.mapcss); return loadScript(ASSET.mapjs); }
 function pdfLib() { return loadScript(ASSET.pdfjs); }
 
-/* ---------- map (overview + area slides) ---------- */
-var markers = {}, mapReady = null, mapMode = "";
+/* ---------- map (overview + area slides): MapLibre GL, vector tiles ----------
+   One full-screen map stays behind the overview and area slides; the camera is
+   framed around the text panels with padding, so the map never resizes. */
+var MAP = null, mapReady = null, mapMode = "", mapShown = false, LISTS = { pts: [], ctx: [] }, hoverId = null, popup = null;
+var HOVER = matchMedia("(hover:hover) and (pointer:fine)");
+var EMPTY = { type: "FeatureCollection", features: [] };
+function warn(on, msg) { var w = $("warn"); if (!w) return; if (msg) w.textContent = msg; w.style.display = on ? "block" : "none"; }
+function feats(list) {
+  return { type: "FeatureCollection", features: list.filter(hasLoc).map(function (s) {
+    return { type: "Feature", id: ALLITEMS.indexOf(s), geometry: { type: "Point", coordinates: [s.lon, s.lat] }, properties: { code: s.code, star: inSL(s.code) ? 1 : 0 } }; }) };
+}
+function newMap(container, opts) {
+  var o = { container: container, style: window.SF_MAP_STYLE(), center: [31.24, 30.04], zoom: 9, minZoom: 4.5, maxZoom: 18, maxBounds: [[20, 18], [42, 35]],
+    dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: { compact: true }, fadeDuration: 150 };
+  for (var k in opts) o[k] = opts[k];
+  var m = new maplibregl.Map(o); m.touchZoomRotate.disableRotation(); m.keyboard.disableRotation();
+  m.on("error", function (e) { var t = String(e && e.error && (e.error.message || e.error) || ""); if (/fetch|network|ajax|load/i.test(t)) warn(true, "The map needs an internet connection."); });
+  return m;
+}
+function pinPaint(big) {
+  return { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, big ? 7 : 5.5, 14, big ? 10 : 8],
+    "circle-color": ["case", ["==", ["get", "star"], 1], "#ffffff", "#f27121"], "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 14, 3],
+    "circle-stroke-color": ["case", ["==", ["get", "star"], 1], "#f27121", "#ffffff"] };
+}
 function initMap() {
   if (mapReady) return mapReady;
   mapReady = mapLib().then(function () {
-    var m = window.map = L.map("map", { zoomControl: false, zoomSnap: .25, preferCanvas: true }).setView([30.04, 31.24], 10);
-    L.control.zoom({ position: "bottomright" }).addTo(m);
-    window.addStreets();
-    ALLITEMS.forEach(function (s) {
-      if (!hasLoc(s)) return;
-      var el = document.createElement("div"); el.className = "pin" + (s.type == "Static" ? " st" : "");
-      var mk = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "mk", html: el, iconSize: [0, 0] }), riseOnHover: true, keyboard: false });
-      mk.bindTooltip(E(s.code + " · " + s.name), { className: "tip", direction: "top", offset: [0, -10] });
-      mk.on("click", function () { var k = slideOf(s.code); if (k > -1) go(k); });
-      markers[s.code] = { el: el, m: mk, s: s };
+    return new Promise(function (ok, bad) {
+      var m; try { m = newMap("map", {}); } catch (e) { bad(e); return; }
+      m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+      m.on("load", function () {
+        m.addSource("ctx", { type: "geojson", data: EMPTY });
+        m.addSource("pts", { type: "geojson", data: EMPTY, cluster: true, clusterRadius: 40, clusterMaxZoom: 11 });
+        m.addLayer({ id: "ctx", type: "circle", source: "ctx", paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 3, 14, 5], "circle-color": "#f27121", "circle-opacity": .35, "circle-stroke-width": 1, "circle-stroke-color": "#fff", "circle-stroke-opacity": .3 } });
+        m.addLayer({ id: "cl-halo", type: "circle", source: "pts", filter: ["has", "point_count"], paint: { "circle-color": "#f27121", "circle-opacity": .22, "circle-radius": ["step", ["get", "point_count"], 24, 10, 29, 25, 35] } });
+        m.addLayer({ id: "cl", type: "circle", source: "pts", filter: ["has", "point_count"], paint: { "circle-color": "#f27121", "circle-radius": ["step", ["get", "point_count"], 16, 10, 20, 25, 25], "circle-stroke-width": 2.5, "circle-stroke-color": "#fff" } });
+        m.addLayer({ id: "cl-n", type: "symbol", source: "pts", filter: ["has", "point_count"], layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": ["Noto Sans Bold"], "text-size": 13, "text-allow-overlap": true, "text-ignore-placement": true }, paint: { "text-color": "#fff" } });
+        m.addLayer({ id: "pt-halo", type: "circle", source: "pts", filter: ["!", ["has", "point_count"]], paint: { "circle-color": "#f27121", "circle-opacity": ["case", ["boolean", ["feature-state", "hover"], false], .35, 0], "circle-radius": 20, "circle-opacity-transition": { duration: 150 } } });
+        m.addLayer({ id: "pt", type: "circle", source: "pts", filter: ["!", ["has", "point_count"]], paint: pinPaint(true) });
+        m.addLayer({ id: "pt-label", type: "symbol", source: "pts", minzoom: 12.5, filter: ["!", ["has", "point_count"]],
+          layout: { "text-field": ["get", "code"], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-offset": [0, 1.25], "text-anchor": "top", "text-optional": true, "text-padding": 2 },
+          paint: { "text-color": "#fff", "text-halo-color": "#0d0908", "text-halo-width": 1.6 } });
+        ["pt", "ctx"].forEach(function (id) {
+          m.on("click", id, function (e) { var f = e.features[0]; if (!f) return; var k = slideOf(f.properties.code); if (k > -1) go(k); });
+          m.on("mousemove", id, function (e) { var f = e.features[0]; if (f) hoverPin(f, id == "pt"); });
+          m.on("mouseleave", id, function () { hoverPin(null); });
+        });
+        m.on("click", "cl", function (e) {
+          var f = e.features[0]; if (!f) return;
+          Promise.resolve(m.getSource("pts").getClusterExpansionZoom(f.properties.cluster_id)).then(function (z) { m.easeTo({ center: f.geometry.coordinates, zoom: Math.min(z + .4, 16), duration: 700 }); });
+        });
+        m.on("mouseenter", "cl", function () { m.getCanvas().style.cursor = "pointer"; });
+        m.on("mouseleave", "cl", function () { m.getCanvas().style.cursor = ""; });
+        m.once("idle", function () { warn(false); collapseAttrib(m); });
+        ok(m);
+      });
     });
-    syncPins(); pinStars();
-  }).catch(function () { mapReady = null; var w = $("warn"); if (w) w.style.display = "block"; });
+  }).then(function (m) { return (MAP = m); }, function (e) {
+    console.error(e); mapReady = null;
+    warn(true, window.maplibregl ? "This browser cannot show the map (WebGL is off)." : "The map needs an internet connection."); return null;
+  });
   return mapReady;
 }
-function syncPins() {
-  if (!window.map || !window.L) return;
-  var x = slides[cur] || {}, a = x.t == "area" ? x.a : "";
-  Object.keys(markers).forEach(function (c) {
-    var mk = markers[c], show = TYPE == "all" || mk.s.type == TYPE;
-    if (show && !map.hasLayer(mk.m)) mk.m.addTo(map); else if (!show && map.hasLayer(mk.m)) map.removeLayer(mk.m);
-    mk.el.classList.toggle("dim", !!a && mk.s.area != a);
+function collapseAttrib(m) { var a = m.getContainer().querySelector(".maplibregl-ctrl-attrib"); if (a) a.classList.remove("maplibregl-compact-show"); }
+function hoverPin(f, inFocus) {
+  var m = MAP; if (!m) return;
+  if (hoverId != null) m.setFeatureState({ source: "pts", id: hoverId }, { hover: false });
+  hoverId = f && inFocus ? f.id : null;
+  if (hoverId != null) m.setFeatureState({ source: "pts", id: hoverId }, { hover: true });
+  m.getCanvas().style.cursor = f ? "pointer" : "";
+  if (!HOVER.matches) return;
+  if (!f) { if (popup) popup.remove(); return; }
+  var s = byCode(f.properties.code); if (!s) return;
+  if (!popup) popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 16, className: "tip", maxWidth: "260px" });
+  if (popup._code != s.code) { popup._code = s.code; popup.setHTML('<img src="' + imgT(s.photos[0]) + '" alt=""><b>' + E(s.name) + "</b><small>" + E(s.code + " · " + sizeHead(s)) + "</small>"); }
+  popup.setLngLat(f.geometry.coordinates).addTo(m);
+}
+function hidePopup() { if (popup) popup.remove(); if (MAP) hoverPin(null); }
+function pinStars() {
+  if (MAP) { MAP.getSource("pts").setData(feats(LISTS.pts)); MAP.getSource("ctx").setData(feats(LISTS.ctx)); }
+  if (MINI && MINI.getSource("all")) MINI.getSource("all").setData(feats(ALLITEMS));
+}
+/* camera padding = the part of the screen not covered by the top bar, nav and text panel */
+function pads() {
+  var mp = $("map"), W = mp.clientWidth || innerWidth, H = mp.clientHeight || innerHeight, p = { top: $("top").getBoundingClientRect().bottom + 24, bottom: MOB.matches ? $("nav").offsetHeight + 28 : 96, left: 50, right: 70 };
+  var o = $("scene").querySelector(".card,.area");
+  if (o) { var r = o.getBoundingClientRect();
+    if (r.width < W * .7) p.left = r.right + 50;
+    else if (r.top + r.height / 2 < H / 2) p.top = Math.max(p.top, r.bottom + 28);
+    else p.bottom = Math.max(p.bottom, H - r.top + 28); }
+  var ex = p.left + p.right - (W - 120); if (ex > 0) { p.left -= ex; }
+  ex = p.top + p.bottom - (H - 120); if (ex > 0) { var t = p.top + p.bottom; p.top -= ex * p.top / t; p.bottom -= ex * p.bottom / t; }
+  return p;
+}
+function fit(m, list, maxZ) {
+  var pts = list.filter(hasLoc); if (!pts.length) return;
+  var b = new maplibregl.LngLatBounds(); pts.forEach(function (s) { b.extend([s.lon, s.lat]); });
+  var cam = m.cameraForBounds(b, { padding: pads(), maxZoom: maxZ || 13 }); if (!cam) return;
+  if (!mapShown || reduced()) { m.jumpTo(cam); mapShown = true; return; }
+  var far = Math.abs(m.getZoom() - cam.zoom) > 3;
+  m.flyTo({ center: cam.center, zoom: cam.zoom, bearing: 0, duration: far ? 1700 : 1100, curve: 1.3, essential: true });
+}
+function reduced() { return matchMedia("(prefers-reduced-motion:reduce)").matches; }
+function setMap(mode, list, maxZ, ctx) {
+  var b = document.body; b.classList.remove("m-full", "m-half"); if (mode) b.classList.add("m-" + mode);
+  mapMode = mode; var token = setMap.n = (setMap.n || 0) + 1;
+  if (!mode) { hidePopup(); return; }
+  LISTS = { pts: list, ctx: ctx || [] };
+  initMap().then(function (m) {
+    if (!m || token != setMap.n) return;
+    hidePopup(); pinStars();
+    requestAnimationFrame(function () { if (token == setMap.n) fit(m, list, maxZ); });
   });
 }
-function pinStars() { Object.keys(markers).forEach(function (c) { markers[c].el.classList.toggle("star", inSL(c)); }); }
-function pads() { var mob = innerWidth <= 900; if (mapMode == "full") return mob ? [[30, 170], [30, Math.min(innerHeight * .5, 420)]] : [[480, 110], [80, 110]]; return mob ? [[30, 30], [30, 30]] : [[60, 110], [70, 90]]; }
-function fit(list, maxZ) {
-  var pts = list.filter(hasLoc).map(function (s) { return [s.lat, s.lon]; });
-  if (!pts.length) return; var p = pads(); map.invalidateSize();
-  if (pts.length == 1) map.flyTo(pts[0], maxZ || 13, { duration: .9 });
-  else map.flyToBounds(pts, { paddingTopLeft: p[0], paddingBottomRight: p[1], maxZoom: maxZ || 13, duration: .9 });
+function hoverCode(code, on) { /* area-slide tile <-> pin highlight */
+  if (!MAP) return; var s = byCode(code); if (!s || !hasLoc(s)) return;
+  hoverPin(on ? { id: ALLITEMS.indexOf(s), properties: { code: code }, geometry: { coordinates: [s.lon, s.lat] } } : null, true);
 }
-function setMap(mode, list, maxZ) {
-  var b = document.body; b.classList.remove("m-full", "m-half"); if (mode) b.classList.add("m-" + mode);
-  var changed = mode != mapMode; mapMode = mode; clearTimeout(setMap.t); if (!mode) return;
-  var wait = changed ? 600 : 0, t0 = Date.now();
-  initMap().then(function () { if (mapMode != mode) return; syncPins(); setMap.t = setTimeout(function () { map.invalidateSize(); fit(list, maxZ); }, Math.max(0, wait - (Date.now() - t0))); });
+
+/* ---------- small location map inside the screen panel ---------- */
+var MINI = null, miniReady = null, miniMk = null, miniShown = false;
+function initMini() {
+  if (miniReady) return miniReady;
+  miniReady = mapLib().then(function () {
+    return new Promise(function (ok, bad) {
+      var el = document.createElement("div"); el.className = "mini"; ($("gm") || document.body).appendChild(el);
+      var m; try { m = newMap(el, { zoom: 14, cooperativeGestures: true, minZoom: 8 }); } catch (e) { el.remove(); bad(e); return; }
+      m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+      var pin = document.createElement("div"); pin.className = "mpin";
+      miniMk = new maplibregl.Marker({ element: pin, anchor: "bottom" });
+      m.on("load", function () {
+        m.addSource("all", { type: "geojson", data: feats(ALLITEMS) });
+        m.addLayer({ id: "all", type: "circle", source: "all", paint: pinPaint(false) });
+        m.on("click", "all", function (e) { var f = e.features[0]; if (!f) return; var k = slideOf(f.properties.code); if (k > -1) go(k); });
+        m.on("mouseenter", "all", function () { m.getCanvas().style.cursor = "pointer"; });
+        m.on("mouseleave", "all", function () { m.getCanvas().style.cursor = ""; });
+        ok(m);
+      });
+    });
+  }).then(function (m) { return (MINI = m); }, function (e) { console.error(e); miniReady = null; return null; });
+  return miniReady;
+}
+function showMini(s) {
+  if (!hasLoc(s)) return;
+  initMini().then(function (m) {
+    var g = $("gm"), x = slides[cur]; if (!m || !g || x.t != "screen" || S[x.i] !== s) { if (g) g.classList.add("fail"); return; }
+    var el = m.getContainer(); if (el.parentNode !== g) g.insertBefore(el, g.firstChild);
+    m.resize(); m.getSource("all").setData(feats(ALLITEMS)); m.setFilter("all", ["!=", ["get", "code"], s.code]); collapseAttrib(m);
+    var c = [s.lon, s.lat]; miniMk.setLngLat(c).addTo(m);
+    if (!miniShown || reduced() || m.getCenter().distanceTo(maplibregl.LngLat.convert(c)) > 25000) m.jumpTo({ center: c, zoom: 15 });
+    else m.flyTo({ center: c, zoom: 15, duration: 1100, essential: true });
+    miniShown = true; g.classList.add("ready");
+  });
 }
 
 /* ---------- photos ---------- */
@@ -118,41 +229,71 @@ function showPhoto(p) {
   if (main.complete && main.naturalWidth) main.onload();
 }
 function preload(list) { list.forEach(function (p) { var im = new Image(); im.decoding = "async"; im.src = imgM(p); }); }
+/* full-screen photo viewer, with previous / next when a location has several photos */
+var lbK = 0;
 function lightbox() {
-  if (!curPhoto) return; var x = slides[cur], d = document.createElement("div"); d.id = "lb"; d.setAttribute("role", "dialog");
-  d.innerHTML = '<img src="' + imgM(curPhoto) + '" alt=""><button class="ib x">✕ Close</button>' + (x.t == "screen" ? '<div class="cap">' + E(S[x.i].code + " · " + S[x.i].area + " · " + S[x.i].name) + "</div>" : "");
-  d.onclick = function () { d.remove(); }; document.body.appendChild(d);
+  var x = slides[cur]; if (!curPhoto || x.t != "screen") return; var s = S[x.i], ps = s.photos;
+  lbK = Math.max(0, ps.indexOf(curPhoto));
+  var d = document.createElement("div"); d.id = "lb"; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "Photo viewer");
+  d.innerHTML = '<img alt="">' + '<button class="ib x" data-lb="x" aria-label="Close">✕ <span class="w">Close</span></button>' +
+    (ps.length > 1 ? '<button class="ib lbn pv" data-lb="-1" aria-label="Previous photo">←</button><button class="ib lbn nx" data-lb="1" aria-label="Next photo">→</button>' : "") +
+    '<div class="cap"><b>' + E(s.code + " · " + s.name) + '</b><span></span></div>';
+  d.onclick = function (e) { var b = e.target.closest("[data-lb]"); if (b && b.dataset.lb != "x") { lbStep(+b.dataset.lb); return; } if (e.target.tagName != "IMG") closeLB(); };
+  document.body.appendChild(d); lbShow(); d.querySelector(".x").focus();
 }
+function lbShow() { var d = $("lb"); if (!d) return; var s = S[slides[cur].i], p = s.photos[lbK]; d.querySelector("img").src = imgM(p); d.querySelector(".cap span").textContent = (p.label || "") + (s.photos.length > 1 ? (p.label ? " · " : "") + (lbK + 1) + " / " + s.photos.length : ""); }
+function lbStep(n) { var s = S[slides[cur].i], L = s.photos.length; if (L < 2) return; lbK = (lbK + n + L) % L; lbShow(); selectPhoto(lbK); }
+function closeLB() { var d = $("lb"); if (d) d.remove(); var z = $("zoomb"); if (z) z.focus({ preventScroll: true }); }
+function selectPhoto(k) { var s = S[slides[cur].i]; showPhoto(s.photos[k]); var th = $("panel").querySelectorAll(".thumbs button"); [].forEach.call(th, function (c, j) { c.classList.toggle("on", j == k); c.setAttribute("aria-pressed", j == k); }); }
 document.querySelectorAll(".ph .main").forEach(function (im) { im.onclick = lightbox; }); $("zoomb").onclick = lightbox;
 
 /* ---------- slides ---------- */
 var cur = 0;
+var MOB = matchMedia("(max-width:900px)");
 function chrome(x) {
   var b = document.body; b.className = b.className.replace(/\bs-\w+/g, "").trim(); b.classList.add("s-" + x.t);
   var a = x.t == "area" ? x.a : x.t == "screen" ? S[x.i].area : "";
-  [].forEach.call($("areas").children, function (t) { t.classList.toggle("on", t.dataset.a == a); });
-  var on = $("areas").querySelector(".on"); if (!on) $("areas").scrollLeft = 0; else try { on.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch (e) {}
+  [].forEach.call($("areas").children, function (t) { var on = t.dataset.a == a; t.classList.toggle("on", on); if (on) t.setAttribute("aria-current", "true"); else t.removeAttribute("aria-current"); });
+  var bar = $("areas"), on = bar.querySelector(".on");
+  if (!on) bar.scrollTo({ left: 0, behavior: "smooth" });
+  else bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: "smooth" }); /* never scrolls the page itself */
   $("count").textContent = (cur + 1) + " / " + slides.length; $("bar").style.width = ((cur + 1) / slides.length * 100) + "%";
-  syncPins();
+  $("pv").disabled = cur == 0; $("nx").disabled = cur == slides.length - 1;
+  setHash(x);
+}
+/* address bar keeps the current slide, so a link or a refresh opens the same place */
+function setHash(x) {
+  var h = x.t == "screen" ? "#/" + S[x.i].code : x.t == "area" ? "#/area/" + encodeURIComponent(x.a) : x.t == "over" ? "#/map" : x.t == "end" ? "#/end" : "";
+  var q = TYPE == "all" ? "" : "?type=" + TYPE.toLowerCase();
+  try { if (location.search + location.hash != q + h) history.replaceState(null, "", location.pathname + q + h); } catch (e) {}
+}
+function slideFromHash() {
+  var h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
+  if (!h) return 0; if (h == "map") return 1; if (h == "end") return slides.length - 1;
+  if (h.indexOf("area/") == 0) { var a = slideArea(h.slice(5)); return a > -1 ? a : 0; }
+  var k = slideOf(h); if (k < 0 && byCode(h) && TYPE != "all") { TYPE = "all"; rebuild(); renderTabs(); renderTypes(); k = slideOf(h); }
+  return k > -1 ? k : 0;
 }
 function statsHTML(list, nAreas) {
   return '<div class="stats"><div><b>' + list.length + "</b><span>" + unitWord(list) + "s</span></div><div><b>" + faces(list) + "</b><span>Faces</span></div>" + (nAreas ? "<div><b>" + nAreas + "</b><span>Areas</span></div>" : "") + "</div>";
 }
 function go(n) {
-  cur = Math.max(0, Math.min(slides.length - 1, n)); var x = slides[cur], h = "", u = unitWord(S); chrome(x);
+  if (isNaN(n) || n < 0 || n >= slides.length) return;
+  var prev = cur; cur = Math.max(0, Math.min(slides.length - 1, n)); var x = slides[cur], h = "", u = unitWord(S); chrome(x);
+  document.body.classList.toggle("back", cur < prev);
   if (x.t == "cover") { setMap("");
     h = '<div class="hero in"><img class="biglogo" src="' + ASSET.logo + '" alt="Solutions Factory" width="260" height="122">' + labelHTML(brand(S)) +
-      '<h1 class="h">' + (u == "screen" ? "Screens" : u == "billboard" ? "Billboards" : "Media") + ' inventory 2026</h1><p>Every ' + (u == "location" ? "outdoor location" : u) + ' in our network, with photos, sizes and Google Maps locations.</p>' + statsHTML(S, AREAS.length) +
-      '<div class="cta"><button class="btn pri" data-go="1">Start the tour →</button><button class="btn sec" data-act="all">▦ Browse all ' + u + 's</button></div><div class="hint">Use <kbd>←</kbd> <kbd>→</kbd> to move between slides and <kbd>S</kbd> to shortlist.</div></div>';
-    if (!mapReady && "requestIdleCallback" in window) requestIdleCallback(function () { mapLib(); }, { timeout: 4000 });
+      '<h1 class="h">' + (u == "screen" ? "Screens" : u == "billboard" ? "Billboards" : "Media") + ' inventory 2026</h1><p>Every ' + (u == "location" ? "outdoor location" : u) + ' in our network, with photos, sizes and map locations.</p>' + statsHTML(S, AREAS.length) +
+      '<div class="cta"><button class="btn pri" data-go="1">Start the tour <span aria-hidden="true">→</span></button><button class="btn sec" data-act="all">▦ Browse all ' + u + 's</button></div><div class="hint">Use <kbd>←</kbd> <kbd>→</kbd> to move between slides and <kbd>S</kbd> to shortlist.</div></div>';
+    if (!mapReady) { var warm = function () { mapLib().catch(function () {}); }; if ("requestIdleCallback" in window) requestIdleCallback(warm, { timeout: 3000 }); else setTimeout(warm, 1500); }
   }
   if (x.t == "over") { setMap("full", S, 12);
-    h = '<div class="card in">' + labelHTML(brand(S)) + '<h2 class="h">' + nw("The network") + "</h2><p>" + plural(S.length, u) + " in " + AREAS.length + " areas. Choose an area, or click any pin on the map.</p><div class=\"legend\">" +
+    h = '<div class="card in">' + labelHTML(brand(S)) + '<h2 class="h">' + nw("The network") + "</h2><p>" + plural(S.length, u) + " in " + AREAS.length + " areas. Choose an area, or click a pin on the map.</p><div class=\"legend\">" +
       AREAS.map(function (a) { var l = idxs(ofA(a)); return '<button data-area="' + E(a) + '"><span>' + E(a) + "</span><em>" + plural(l.length, unitWord(l)) + " · " + faces(l) + " faces</em></button>"; }).join("") + "</div></div>";
   }
-  if (x.t == "area") { var ids = ofA(x.a), l = idxs(ids); setMap("half", l, 13.5);
+  if (x.t == "area") { var ids = ofA(x.a), l = idxs(ids); setMap("half", l, 14, S.filter(function (s) { return s.area != x.a; }));
     h = '<div class="area in">' + labelHTML(brand(l)) + '<h1 class="h">' + nw(x.a) + "</h1>" + statsHTML(l) + '<div class="ag">' +
-      ids.map(function (i) { var s = S[i]; return '<button class="at" data-code="' + E(s.code) + '"><img src="' + imgT(s.photos[0]) + '" alt="" loading="lazy" decoding="async" width="320" height="200">' + (inSL(s.code) ? '<span class="st">★</span>' : "") + "<b>" + E(s.name) + "</b><small>" + E(s.code) + " · " + E(sizeHead(s)) + "</small></button>"; }).join("") + "</div></div>";
+      ids.map(function (i) { var s = S[i]; return '<button class="at" data-code="' + E(s.code) + '"><img src="' + imgT(s.photos[0]) + '" alt="" loading="lazy" decoding="async" width="320" height="200">' + (inSL(s.code) ? '<span class="st" aria-label="Shortlisted">★</span>' : "") + "<b>" + E(s.name) + "</b><small>" + E(s.code) + " · " + E(sizeHead(s)) + "</small></button>"; }).join("") + "</div></div>";
     preload(ids.slice(0, 1).map(function (i) { return S[i].photos[0]; }));
   }
   if (x.t == "screen") { setMap(""); var s = S[x.i]; showPhoto(s.photos[0]); panel(x.i);
@@ -164,8 +305,10 @@ function go(n) {
       '</p><div class="cta">' + (n ? '<button class="btn pri" data-act="pdf">⭳ Download shortlist PDF</button><button class="btn sec" data-act="sl">★ View shortlist</button>' : '<button class="btn pri" data-act="all">▦ Browse all</button>') +
       '<button class="btn sec" data-go="0">↺ Start again</button></div></div>';
   }
-  if (x.t != "screen") $("scene").innerHTML = h; else $("scene").innerHTML = "";
+  $("scene").innerHTML = x.t != "screen" ? h : "";
+  var ag = $("scene").querySelector(".ag"); if (ag) ag.scrollTop = 0;
 }
+function starBtn(code) { var on = inSL(code); return '<button class="btn ' + (on ? "on" : "pri") + '" data-star="' + E(code) + '" aria-pressed="' + on + '">' + (on ? "★ Shortlisted" : "☆ Add to shortlist") + "</button>"; }
 function panel(i) {
   var s = S[i], ai = ofA(s.area), k = ai.indexOf(i), hd = sizeHead(s), px = s.sizes.length ? pxOf(s.sizes[0]) : "";
   var sub = s.sizes.length > 1 ? "+ " + plural(s.sizes.length - 1, "more size") : (px != hd ? px : "");
@@ -173,28 +316,28 @@ function panel(i) {
     (s.sizes.length > 1 ? '<div class="spec wide"><small>All sizes</small><i>' + s.sizes.map(E).join("<br>") + "</i></div>" : "") +
     (s.type == "Static" ? (s.mat ? '<div class="spec wide"><small>Material</small><b>' + E(s.mat) + "</b></div>" : "") + (s.light ? '<div class="spec wide"><small>Lighting</small><b>' + E(s.light) + "</b></div>" : "")
       : (s.dur ? '<div class="spec wide"><small>Ad duration</small><b>' + E(s.dur) + "</b></div>" : ""));
-  var th = s.photos.length > 1 ? '<div class="thumbs">' + s.photos.map(function (p, k) { return '<button class="' + (k ? "" : "on") + '" data-k="' + k + '"><img src="' + imgT(p) + '" alt="" decoding="async"><span>' + E(p.label || (k ? "View " + (k + 1) : "Main view")) + "</span></button>"; }).join("") + "</div>" : "";
+  var th = s.photos.length > 1 ? '<div class="thumbs">' + s.photos.map(function (p, k) { return '<button class="' + (k ? "" : "on") + '" data-k="' + k + '" aria-pressed="' + !k + '" aria-label="Photo ' + (k + 1) + '"><img src="' + imgT(p) + '" alt="" decoding="async"><span>' + E(p.label || (k ? "View " + (k + 1) : "Main view")) + "</span></button>"; }).join("") + "</div>" : "";
   var nxt = slides[cur + 1], nh = "";
-  if (nxt && nxt.t == "screen") nh = '<button class="upnext" data-go="' + (cur + 1) + '"><img src="' + imgT(S[nxt.i].photos[0]) + '" alt="" loading="lazy"><span><small>Up next</small><b>' + E(S[nxt.i].name) + "</b></span></button>";
-  else if (nxt && nxt.t == "area") nh = '<button class="upnext" data-go="' + (cur + 1) + '"><span><small>Up next</small><b>' + E(nxt.a) + " →</b></span></button>";
+  if (nxt && nxt.t == "screen") nh = '<button class="upnext" data-go="' + (cur + 1) + '"><img src="' + imgT(S[nxt.i].photos[0]) + '" alt="" loading="lazy"><span><small>Up next</small><b>' + E(S[nxt.i].name) + '</b></span><i aria-hidden="true">→</i></button>';
+  else if (nxt && nxt.t == "area") nh = '<button class="upnext" data-go="' + (cur + 1) + '"><span><small>Up next · new area</small><b>' + E(nxt.a) + '</b></span><i aria-hidden="true">→</i></button>';
   var g = gurl(s), loc = hasLoc(s);
   $("panel").innerHTML = '<div class="in" style="display:contents">' + labelHTML(itemBrand(s)) + '<div class="ey">' + E(s.area) + " · " + (k + 1) + " of " + ai.length + '</div><h1 class="h">' + E(s.name) + '</h1><div class="code">' + E(s.code) + "</div><div class=\"specs\">" + specs + "</div>" + th +
-    '<div class="acts"><button class="btn ' + (inSL(s.code) ? "on" : "pri") + '" data-star="' + E(s.code) + '">' + (inSL(s.code) ? "★ Shortlisted" : "☆ Shortlist") + "</button>" +
-    (g ? '<a class="btn sec" target="_blank" rel="noopener" href="' + E(g) + '">Google Maps ↗</a>' : '<span class="btn sec dis">Location soon</span>') + "</div>" +
-    (loc ? '<div class="gmap" id="gm" data-q="' + s.lat + "," + s.lon + '"><button class="off" data-gm="1">📍 Tap to show the location map</button><div class="cap">📍 ' + E(s.area) + "</div></div>" + (s.exact ? "" : '<div class="note">Pin position is approximate.</div>') : "") + nh + "</div>";
-  $("panel").scrollTop = 0; clearTimeout(panel.t); if (loc && !MOB.matches) panel.t = setTimeout(loadGM, 600);
+    '<div class="acts">' + starBtn(s.code) +
+    (g ? '<a class="btn sec" target="_blank" rel="noopener" href="' + E(g) + '">Google Maps <span aria-hidden="true">↗</span></a>' : '<span class="btn sec dis">Location soon</span>') + "</div>" +
+    (loc ? '<div class="gmap" id="gm"><div class="cap">📍 ' + E(s.area) + '</div><div class="gload">Loading map…</div><a class="gfail" href="' + E(g) + '" target="_blank" rel="noopener">Map unavailable – open in Google Maps ↗</a></div>' + (s.exact ? "" : '<div class="note">Pin position is approximate.</div>') : "") + nh + "</div>";
+  $("panel").scrollTop = 0; clearTimeout(panel.t);
+  if (loc) panel.t = setTimeout(function () { showMini(s); }, MINI ? 0 : 350);
 }
-var MOB = matchMedia("(max-width:900px)");
-function loadGM() { var g = $("gm"); if (!g || g.querySelector("iframe")) return; var f = document.createElement("iframe"); f.title = "Google Maps location"; f.loading = "lazy"; f.setAttribute("referrerpolicy", "no-referrer-when-downgrade"); f.src = "https://maps.google.com/maps?q=" + g.dataset.q + "&z=15&hl=en&output=embed"; var o = g.querySelector(".off"); o.textContent = "Loading Google Maps…"; g.insertBefore(f, o.nextSibling); }
 function clickAct(e) {
   var b = e.target.closest("button"); if (!b) return; var d = b.dataset;
   if (d.go != null) go(+d.go); else if (d.act == "all") openAll(); else if (d.act == "sl") openSL(); else if (d.act == "pdf") exportPDF();
   else if (d.area) go(slideArea(d.area)); else if (d.code) go(slideOf(d.code));
-  else if (d.star) { var on = toggleSL(d.star); b.className = "btn " + (on ? "on" : "pri"); b.textContent = on ? "★ Shortlisted" : "☆ Shortlist"; }
-  else if (d.gm) loadGM();
-  else if (d.k != null) { var s = S[slides[cur].i]; showPhoto(s.photos[+d.k]); [].forEach.call(b.parentNode.children, function (c) { c.classList.toggle("on", c == b); }); }
+  else if (d.star) { toggleSL(d.star); b.outerHTML = starBtn(d.star); }
+  else if (d.k != null) selectPhoto(+d.k);
 }
 $("scene").addEventListener("click", clickAct); $("panel").addEventListener("click", clickAct);
+$("scene").addEventListener("mouseover", function (e) { var t = e.target.closest(".at"); if (t && !t.contains(e.relatedTarget)) hoverCode(t.dataset.code, true); });
+$("scene").addEventListener("mouseout", function (e) { var t = e.target.closest(".at"); if (t && !t.contains(e.relatedTarget)) hoverCode(t.dataset.code, false); });
 
 /* ---------- top bar ---------- */
 function renderTabs() { $("areas").innerHTML = AREAS.map(function (a) { return '<button class="tab" data-a="' + E(a) + '" title="' + E(a) + '">' + E(shortName(a)) + "</button>"; }).join(""); }
@@ -203,11 +346,15 @@ function renderTypes() {
   var t = $("types"); if (!MIXED) { t.hidden = true; return; } t.hidden = false;
   t.innerHTML = [["all", "All"], ["Digital", "Digital"], ["Static", "Static"]].map(function (o) { return '<button data-type="' + o[0] + '" class="' + (TYPE == o[0] ? "on" : "") + '">' + o[1] + "</button>"; }).join("");
 }
-$("types").onclick = function (e) { var v = e.target.dataset.type; if (!v || v == TYPE) return; TYPE = v; try { history.replaceState(null, "", v == "all" ? location.pathname : "#" + v.toLowerCase()); } catch (er) {} rebuild(); renderTabs(); renderTypes(); go(Math.min(cur, 1)); };
+$("types").onclick = function (e) { var v = e.target.dataset.type; if (!v || v == TYPE) return; TYPE = v; rebuild(); renderTabs(); renderTypes(); go(Math.min(cur, 1)); };
 $("logo").onclick = function () { go(0); }; $("pv").onclick = function () { go(cur - 1); }; $("nx").onclick = function () { go(cur + 1); };
 function full() { if (!document.documentElement.requestFullscreen) return; document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(function () {}); }
 if (!document.documentElement.requestFullscreen) $("fs").hidden = true; $("fs").onclick = full;
-$("hb").onclick = function () { $("help").hidden = false; }; $("help").onclick = function () { this.hidden = true; };
+/* overlays: remember what had focus, move focus inside, give it back on close */
+var lastFocus = null;
+function openSheet(id, focusSel) { lastFocus = document.activeElement; $(id).hidden = false; var f = $(id).querySelector(focusSel || "button"); if (f) setTimeout(function () { f.focus({ preventScroll: true }); }, 30); }
+function closeSheets() { var was = ["all", "sl", "help"].some(function (i) { return !$(i).hidden; }); ["all", "sl", "help"].forEach(function (i) { $(i).hidden = true; }); if (was) { refresh(); if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); } }
+$("hb").onclick = function () { openSheet("help"); }; $("help").onclick = closeSheets;
 
 /* ---------- browse all ---------- */
 var fA = "";
@@ -218,31 +365,32 @@ function grid() {
     if (fA && fA != a) return;
     var ids = ofA(a).filter(function (i) { var s = S[i]; return (s.code + " " + s.name + " " + a + " " + s.sizes.join(" ") + " " + s.type).toLowerCase().indexOf(q) > -1; }); if (!ids.length) return;
     h += "<h3>" + E(a) + " · " + ids.length + '</h3><div class="g">' + ids.map(function (i) { var s = S[i];
-      return '<div class="tile" data-code="' + E(s.code) + '" role="button" tabindex="0"><img loading="lazy" decoding="async" src="' + imgT(s.photos[0]) + '" alt="" width="480" height="270"><button class="st' + (inSL(s.code) ? " on" : "") + '" data-s="' + E(s.code) + '" aria-label="Shortlist" title="Add to shortlist">' + (inSL(s.code) ? "★" : "☆") + '</button><div class="tt"><b>' + E(s.name) + "</b><small>" + E(s.code) + " · " + (s.faces != null ? plural(s.faces, "face") + " · " : "") + E(s.sizes.map(dimOf).join(", ")) + "</small></div></div>"; }).join("") + "</div>";
+      return '<div class="tile" data-code="' + E(s.code) + '" role="button" tabindex="0"><img loading="lazy" decoding="async" src="' + imgT(s.photos[0]) + '" alt="" width="480" height="270"><button class="st' + (inSL(s.code) ? " on" : "") + '" data-s="' + E(s.code) + '" aria-label="Shortlist ' + E(s.name) + '" aria-pressed="' + inSL(s.code) + '" title="Add to shortlist">' + (inSL(s.code) ? "★" : "☆") + '</button><div class="tt"><b>' + E(s.name) + "</b><small>" + E(s.code) + " · " + (s.faces != null ? plural(s.faces, "face") + " · " : "") + E(s.sizes.map(dimOf).join(", ")) + "</small></div></div>"; }).join("") + "</div>";
   });
-  $("grid").innerHTML = h || '<div class="empty">Nothing matches.</div>';
+  $("grid").innerHTML = h || '<div class="empty">No locations match “' + E(q) + '”' + (fA ? " in " + E(fA) : "") + '.</div>';
 }
 var qT; $("q").oninput = function () { clearTimeout(qT); qT = setTimeout(grid, 120); };
-function openAll() { $("q").value = ""; fA = ""; grid(); $("all").hidden = false; $("grid").scrollTop = 0; }
-$("allb").onclick = openAll; $("allx").onclick = function () { $("all").hidden = true; };
+function openAll() { $("q").value = ""; fA = ""; grid(); openSheet("all", MOB.matches ? "#allx" : "#q"); $("grid").scrollTop = 0; }
+$("allb").onclick = openAll; $("allx").onclick = closeSheets;
 $("fcs").onclick = function (e) { var f = e.target.dataset.f; if (f == null) return; fA = f; grid(); };
-$("grid").onclick = function (e) { var st = e.target.closest(".st"); if (st) { var on = toggleSL(st.dataset.s); st.classList.toggle("on", on); st.textContent = on ? "★" : "☆"; return; } var t = e.target.closest(".tile"); if (t) { $("all").hidden = true; go(slideOf(t.dataset.code)); } };
-$("grid").onkeydown = function (e) { if (e.key == "Enter" && e.target.classList.contains("tile")) e.target.click(); };
-$("all").onclick = function (e) { if (e.target == this) this.hidden = true; };
+$("grid").onclick = function (e) { var st = e.target.closest(".st"); if (st) { var on = toggleSL(st.dataset.s); st.classList.toggle("on", on); st.textContent = on ? "★" : "☆"; st.setAttribute("aria-pressed", on); return; } var t = e.target.closest(".tile"); if (t) { closeSheets(); go(slideOf(t.dataset.code)); } };
+$("grid").onkeydown = function (e) { if ((e.key == "Enter" || e.key == " ") && e.target.classList.contains("tile")) { e.preventDefault(); e.target.click(); } };
+$("all").onclick = function (e) { if (e.target == this) closeSheets(); };
 
 /* ---------- shortlist drawer ---------- */
 function renderSL() {
   var L2 = slItems();
   $("slsum").innerHTML = L2.length ? '<b style="color:#fff">' + plural(L2.length, unitWord(L2)) + '</b> · <b style="color:#fff">' + faces(L2) + "</b> faces" : "Nothing shortlisted yet.";
   $("sllist").innerHTML = L2.length ? L2.map(function (s) { return '<div class="it"><img src="' + imgT(s.photos[0]) + '" alt=""><button class="t" data-code="' + E(s.code) + '"><b>' + E(s.name) + "</b><small>" + E(s.code + " · " + s.area + " · " + sizeHead(s)) + '</small></button><button class="x" data-x="' + E(s.code) + '" aria-label="Remove" title="Remove">✕</button></div>'; }).join("")
-    : '<div class="empty">Press <b>☆ Shortlist</b> on any location (or the <b>S</b> key) to collect the ones your client likes. Then download them all as one PDF.</div>';
+    : '<div class="empty">Press <b>☆ Add to shortlist</b> on any location (or the <b>S</b> key) to collect the ones your client likes. Then download them all as one PDF.</div>';
   $("slpdf").disabled = !L2.length; $("slpdf").style.opacity = L2.length ? 1 : .45;
 }
-function openSL() { renderSL(); $("sl").hidden = false; }
-function refresh() { var x = slides[cur]; if (x.t == "screen") panel(x.i); else if (x.t != "over") go(cur); }
-$("slb").onclick = openSL; $("slx").onclick = function () { $("sl").hidden = true; };
-$("sl").onclick = function (e) { if (e.target == this) this.hidden = true; };
-$("sllist").onclick = function (e) { var x = e.target.closest("[data-x]"), t = e.target.closest("[data-code]"); if (x) { toggleSL(x.dataset.x); renderSL(); refresh(); } else if (t) { $("sl").hidden = true; var k = slideOf(t.dataset.code); if (k < 0) { TYPE = "all"; rebuild(); renderTabs(); renderTypes(); k = slideOf(t.dataset.code); } go(k); } };
+function openSL() { renderSL(); openSheet("sl", "#slx"); }
+/* re-draw the visible slide after the shortlist changed, without restarting photos or maps */
+function refresh() { var x = slides[cur]; if (x.t == "screen") { var b = $("panel").querySelector("[data-star]"); if (b) b.outerHTML = starBtn(S[x.i].code); } else if (x.t == "area") { var y = $("scene").querySelector(".ag"), t = y ? y.scrollTop : 0; go(cur); y = $("scene").querySelector(".ag"); if (y) y.scrollTop = t; } else if (x.t == "end") go(cur); }
+$("slb").onclick = openSL; $("slx").onclick = closeSheets;
+$("sl").onclick = function (e) { if (e.target == this) closeSheets(); };
+$("sllist").onclick = function (e) { var x = e.target.closest("[data-x]"), t = e.target.closest("[data-code]"); if (x) { toggleSL(x.dataset.x); renderSL(); refresh(); } else if (t) { closeSheets(); var k = slideOf(t.dataset.code); if (k < 0) { TYPE = "all"; rebuild(); renderTabs(); renderTypes(); k = slideOf(t.dataset.code); } go(k); } };
 $("slclr").onclick = function () { if (!SL.length) return; if (!confirm("Remove all " + SL.length + " from the shortlist?")) return; SL = []; saveSL(); renderSL(); refresh(); };
 $("slpdf").onclick = exportPDF;
 $("slcp").onclick = function () {
@@ -265,18 +413,24 @@ function exportPDF() {
 /* ---------- keys + swipe ---------- */
 addEventListener("keydown", function (e) {
   var k = e.key;
-  if ($("lb")) { if (k == "Escape" || k == "z" || k == "Z") $("lb").remove(); return; }
-  if (!$("all").hidden || !$("sl").hidden || !$("help").hidden) { if (k == "Escape") { $("all").hidden = true; $("sl").hidden = true; $("help").hidden = true; } return; }
-  if (e.target.tagName == "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($("lb")) { if (k == "Escape" || k == "z" || k == "Z") closeLB(); else if (k == "ArrowRight") lbStep(1); else if (k == "ArrowLeft") lbStep(-1); else return; e.preventDefault(); return; }
+  if (!$("all").hidden || !$("sl").hidden || !$("help").hidden) { if (k == "Escape") closeSheets(); return; }
+  if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((k == " " || k == "Enter") && e.target.closest && e.target.closest("button,a,[role=button]")) return; /* let the focused control act */
+  if (e.target.closest && e.target.closest(".maplibregl-map") && /^Arrow|^[+=-]$/.test(k)) return;   /* arrows pan a focused map */
   if (k == "ArrowRight" || k == "PageDown" || k == " ") { e.preventDefault(); go(cur + 1); } else if (k == "ArrowLeft" || k == "PageUp") { e.preventDefault(); go(cur - 1); }
-  else if (k == "Home") go(0); else if (k == "End") go(slides.length - 1); else if (k == "f" || k == "F") full(); else if (k == "a" || k == "A") openAll(); else if (k == "?") $("help").hidden = false;
-  else if ((k == "s" || k == "S") && slides[cur].t == "screen") { toggleSL(S[slides[cur].i].code); panel(slides[cur].i); }
+  else if (k == "Home") go(0); else if (k == "End") go(slides.length - 1); else if (k == "f" || k == "F") full(); else if (k == "a" || k == "A") openAll(); else if (k == "?") openSheet("help");
+  else if ((k == "s" || k == "S") && slides[cur].t == "screen") { toggleSL(S[slides[cur].i].code); refresh(); }
   else if ((k == "z" || k == "Z") && slides[cur].t == "screen") lightbox();
 }, true);
 var tx = null, ty = 0;
 document.addEventListener("touchstart", function (e) { tx = e.touches.length == 1 && !e.target.closest(".thumbs,.ag,.legend,#mapwrap,.sheet,#top,.gmap,#lb") ? e.touches[0].clientX : null; ty = e.touches[0].clientY; }, { passive: true });
 document.addEventListener("touchend", function (e) { if (tx === null) return; var dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty; tx = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(cur + (dx < 0 ? 1 : -1)); }, { passive: true });
 
-rebuild(); renderTabs(); renderTypes(); saveSL(); go(0);
-window.__go = go; window.__slides = function () { return slides; }; window.__SL = function (a) { SL = a; saveSL(); }; window.__pdf = exportPDF;
+/* the top bar height changes on phones (it wraps) – the layout below it follows */
+function measure() { document.documentElement.style.setProperty("--top", $("top").offsetHeight + "px"); }
+if (window.ResizeObserver) new ResizeObserver(measure).observe($("top")); addEventListener("resize", measure);
+rebuild(); renderTabs(); renderTypes(); saveSL(); measure(); go(slideFromHash());
+addEventListener("hashchange", function () { var k = slideFromHash(); if (k != cur) go(k); });
+window.__map = function () { return MAP; }; window.__go = go; window.__slides = function () { return slides; }; window.__SL = function (a) { SL = a; saveSL(); }; window.__pdf = exportPDF;
 })();
