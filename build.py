@@ -13,7 +13,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 def find_esbuild():
     if os.environ.get("ESBUILD"): return [os.environ["ESBUILD"]]
-    for n in ("esbuild.cmd", "esbuild"):
+    for n in (("esbuild.cmd",) if os.name == "nt" else ("esbuild",)):
         p = os.path.join(HERE, "node_modules", ".bin", n)
         if os.path.exists(p): return [p]
     if shutil.which("esbuild"): return [shutil.which("esbuild")]
@@ -184,10 +184,13 @@ def build(xlsx, photos, out):
     # MapLibre GL is already minified: copied as it is, with the site's map style appended
     mapcss = asset("map", open(f"{V}/maplibre-gl.css", "rb").read(), "css")
     mapjs = asset("map", open(f"{V}/maplibre-gl.js", "rb").read() + b"\n;\n" + mini([f"{A}/mapstyle.js"], "js"), "js")
+    # backup map for browsers without WebGL 2: Leaflet + canvas tile drawer (loaded only when needed)
+    litecss = asset("maplite", mini([f"{V}/leaflet.css"], "css"), "css")
+    litejs = asset("maplite", mini([f"{V}/leaflet-lite.js", f"{A}/maplite.js"], "js"), "js")
     pdfjs = asset("pdf", open(f"{V}/jspdf.js", "rb").read() + b"\n;\n" + mini([f"{A}/pdf.js"], "js"), "js")
 
     data = json.dumps({"areas": [a for a in areas if any(i["area"] == a["name"] for i in items)], "items": items}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    ASSET = {"img": "img/", "logo": logo, "bg": bg, "pdfbg": pdfbg, "mapcss": mapcss, "mapjs": mapjs, "pdfjs": pdfjs}
+    ASSET = {"img": "img/", "logo": logo, "bg": bg, "pdfbg": pdfbg, "mapcss": mapcss, "mapjs": mapjs, "litecss": litecss, "litejs": litejs, "pdfjs": pdfjs}
     body = open(f"{A}/_body.html", encoding="utf-8").read().replace("__LOGO__", logo)
     first = items[0]["photos"][0]["m"] if items else ""
     html = f"""<!DOCTYPE html>

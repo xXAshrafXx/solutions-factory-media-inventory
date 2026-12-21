@@ -72,6 +72,24 @@ function pdfLib() { return loadScript(ASSET.pdfjs); }
 var MAP = null, mapReady = null, mapMode = "", mapShown = false, LISTS = { pts: [], ctx: [] }, hoverId = null, popup = null;
 var HOVER = matchMedia("(hover:hover) and (pointer:fine)");
 var EMPTY = { type: "FeatureCollection", features: [] };
+/* Backup map: MapLibre needs WebGL 2. Browsers without it (old or office PCs, some older phones) get the
+   lighter Leaflet map (app/maplite.js) with the same pins, so every visitor sees a map. */
+function hasGL2() { try { var c = document.createElement("canvas"); return !!(window.WebGL2RenderingContext && c.getContext("webgl2")); } catch (e) { return false; } }
+var useLite = !hasGL2(), LITE = null, liteReady = null, liteShown = false;
+function initLite() {
+  if (liteReady) return liteReady; warn(false); loadCSS(ASSET.litecss);
+  liteReady = loadScript(ASSET.litejs).then(function () {
+    window.SFLite.init({ items: ALLITEMS, click: function (code) { var k = slideOf(code); if (k > -1) go(k); },
+      tip: function (s) { return (HOVER.matches ? '<img src="' + imgT(s.photos[0]) + '" alt="">' : "") + "<b>" + E(s.name) + "</b><small>" + E(s.code + " · " + sizeHead(s)) + "</small>"; } });
+    return (LITE = window.SFLite);
+  }, function () { liteReady = null; warn(true, "The map needs an internet connection."); return null; });
+  return liteReady;
+}
+function switchToLite() {
+  if (useLite && liteReady) return; useLite = true;
+  try { if (MAP) MAP.remove(); } catch (e) {} MAP = null; var c = $("map"); c.innerHTML = ""; c.className = "";
+  if (mapMode) setMap(mapMode, LISTS.pts, setMap.z, LISTS.ctx); else initLite();
+}
 function warn(on, msg) { var w = $("warn"); if (!w) return; if (msg) w.textContent = msg; w.style.display = on ? "block" : "none"; }
 function feats(list) {
   return { type: "FeatureCollection", features: list.filter(hasLoc).map(function (s) {
@@ -95,6 +113,7 @@ function initMap() {
   mapReady = Promise.all([mapLib(), TILEJSON]).then(function (r) {
     return new Promise(function (ok, bad) {
       var m; try { m = newMap("map", {}, r[1]); } catch (e) { bad(e); return; }
+      m.on("error", function (e) { var t = String(e && e.error && (e.error.message || e.error) || ""); if (/webgl/i.test(t)) bad(e); });
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
       m.on("load", function () {
         m.addSource("ctx", { type: "geojson", data: EMPTY });
@@ -125,7 +144,8 @@ function initMap() {
     });
   }).then(function (m) { return (MAP = m); }, function (e) {
     console.error(e); mapReady = null;
-    warn(true, window.maplibregl ? "This browser cannot show the map (WebGL is off)." : "The map needs an internet connection."); return null;
+    if (window.maplibregl) { switchToLite(); return null; }
+    warn(true, "The map needs an internet connection."); return null;
   });
   return mapReady;
 }
@@ -145,6 +165,7 @@ function hoverPin(f, inFocus) {
 }
 function hidePopup() { if (popup) popup.remove(); if (MAP) hoverPin(null); }
 function pinStars() {
+  if (LITE) LITE.show(LISTS.pts, LISTS.ctx, inSL);
   if (MAP) { MAP.getSource("pts").setData(feats(LISTS.pts)); MAP.getSource("ctx").setData(feats(LISTS.ctx)); }
 }
 /* camera padding = the part of the screen not covered by the top bar, nav and text panel */
@@ -172,6 +193,7 @@ function fit(m, list, maxZ) {
 function warmMap() {
   if (warmMap.done) return; warmMap.done = 1;
   var start = function () {
+    if (useLite) { initLite(); return; }
     mapLib().then(function () { if (window.maplibregl && maplibregl.prewarm) maplibregl.prewarm(); return initMap(); }).then(function (m) {
       if (!m || mapMode || mapShown) return;
       LISTS = { pts: S, ctx: [] }; pinStars();
@@ -188,7 +210,14 @@ function setMap(mode, list, maxZ, ctx) {
   var b = document.body; b.classList.remove("m-full", "m-half"); if (mode) b.classList.add("m-" + mode);
   mapMode = mode; var token = setMap.n = (setMap.n || 0) + 1;
   if (!mode) { hidePopup(); return; }
-  LISTS = { pts: list, ctx: ctx || [] };
+  LISTS = { pts: list, ctx: ctx || [] }; setMap.z = maxZ;
+  if (useLite) {
+    initLite().then(function (L2) {
+      if (!L2 || token != setMap.n) return; L2.show(list, ctx || [], inSL);
+      requestAnimationFrame(function () { if (token == setMap.n) { L2.fit(list, maxZ, pads(), liteShown && !reduced()); liteShown = true; } });
+    });
+    return;
+  }
   initMap().then(function (m) {
     if (!m || token != setMap.n) return;
     hidePopup(); pinStars();
@@ -196,6 +225,7 @@ function setMap(mode, list, maxZ, ctx) {
   });
 }
 function hoverCode(code, on) { /* area-slide tile <-> pin highlight */
+  if (LITE) { LITE.hover(code, on); return; }
   if (!MAP) return; var s = byCode(code); if (!s || !hasLoc(s)) return;
   hoverPin(on ? { id: ALLITEMS.indexOf(s), properties: { code: code }, geometry: { coordinates: [s.lon, s.lat] } } : null, true);
 }

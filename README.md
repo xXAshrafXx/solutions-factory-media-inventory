@@ -44,3 +44,6 @@ Run the build again after any change – the site in `dist/` is generated, never
 
 ## Links to a slide
 The address bar follows the presentation, so you can send a link straight to one location (`…/#/D-012`), an area (`…/#/area/Maadi`) or the map (`…/#/map`).
+
+## Map on every device
+The main map (MapLibre) needs WebGL 2. Browsers without it (old or office PCs with graphics acceleration off, some older phones) automatically get a lighter backup map (`app/maplite.js` + `vendor/leaflet-lite.js`) with the same pins and clicks, so every visitor sees a map.
