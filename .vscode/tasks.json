@@ -1,0 +1,26 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "1. Setup (first time only)",
+      "type": "shell",
+      "command": "python -m pip install -r requirements.txt; npm install",
+      "windows": { "command": "python -m pip install -r requirements.txt; if ($?) { npm install }" },
+      "problemMatcher": []
+    },
+    {
+      "label": "2. Build website",
+      "type": "shell",
+      "command": "python build.py",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "3. Preview website",
+      "type": "shell",
+      "command": "python -m http.server 8080 --directory dist",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

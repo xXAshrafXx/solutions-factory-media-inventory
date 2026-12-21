@@ -1,0 +1,12 @@
+{
+  "name": "solutions-factory-website",
+  "private": true,
+  "description": "Solutions Factory outdoor media presentation website",
+  "scripts": {
+    "build": "python build.py",
+    "preview": "python -m http.server 8080 --directory dist"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
+}
