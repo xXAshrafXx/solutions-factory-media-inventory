@@ -105,9 +105,13 @@ def build(xlsx, photos, out):
         src = "\n;\n".join(open(p, encoding="utf-8").read() for p in paths)
         if not ESBUILD: return src.encode("utf-8")
         args = ESBUILD + (["--minify", "--loader=js", "--target=es2017"] if loader == "js" else ["--minify", "--loader=css"])
-        r = subprocess.run(args, input=src.encode("utf-8"), capture_output=True, shell=os.name == "nt")
-        if r.returncode: raise SystemExit(r.stderr.decode())
-        return r.stdout
+        try:
+            r = subprocess.run(args, input=src.encode("utf-8"), capture_output=True, shell=os.name == "nt")
+            if r.returncode == 0 and r.stdout: return r.stdout
+            print("note: minifier failed, using unminified files:", r.stderr.decode(errors="ignore")[:200])
+        except OSError as e:
+            print("note: minifier could not start, using unminified files:", e)
+        return src.encode("utf-8")
     V = os.path.join(HERE, "vendor"); A = os.path.join(HERE, "app")
     def webp(path, q):
         im = Image.open(path).convert("RGB"); import io; b = io.BytesIO(); im.save(b, "WEBP", quality=q, method=5); return b.getvalue()
