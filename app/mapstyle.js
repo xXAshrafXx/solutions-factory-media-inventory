@@ -1,10 +1,12 @@
 /* Solutions Factory – map style (warm dark, brand orange highways).
-   Vector tiles: OpenFreeMap (OpenMapTiles schema). Rendered by MapLibre GL. */
-window.SF_MAP_STYLE = function () {
+   Vector tiles: OpenFreeMap (OpenMapTiles schema). Rendered by MapLibre GL.
+   tj     = the tile index (TileJSON) when it was fetched early, so the map skips that round trip
+   glyphs = where the label fonts are (this site when served over http, else the map server) */
+window.SF_MAP_STYLE = function (tj, glyphs) {
   "use strict";
   var NAME = ["coalesce", ["get", "name:en"], ["get", "name_en"], ["get", "name:latin"], ["get", "name"]];
   var REG = ["Noto Sans Regular"], BOLD = ["Noto Sans Bold"];
-  var SRC = "omt";
+  var SRC = "omt", ATTR = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
   function w(pairs) { return ["interpolate", ["exponential", 1.45], ["zoom"]].concat(pairs); }
   function road(id, classes, minz, color, width, extra) {
     var l = { id: id, type: "line", source: SRC, "source-layer": "transportation", minzoom: minz,
@@ -13,11 +15,14 @@ window.SF_MAP_STYLE = function () {
     if (extra) for (var k in extra) l.paint[k] = extra[k];
     return l;
   }
+  var omt = { type: "vector", attribution: ATTR };
+  if (tj && tj.tiles && tj.tiles.length) { omt.tiles = tj.tiles; omt.minzoom = tj.minzoom || 0; omt.maxzoom = tj.maxzoom || 14; }
+  else omt.url = "https://tiles.openfreemap.org/planet";
   var major = ["motorway", "trunk"], primary = ["primary"], secondary = ["secondary", "tertiary"], minor = ["minor", "service"];
   return {
     version: 8,
-    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
-    sources: { omt: { type: "vector", url: "https://tiles.openfreemap.org/planet", attribution: '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' } },
+    glyphs: glyphs || "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sources: { omt: omt },
     layers: [
       { id: "bg", type: "background", paint: { "background-color": "#1b1512" } },
       { id: "landcover", type: "fill", source: SRC, "source-layer": "landcover", paint: { "fill-color": ["match", ["get", "class"], "sand", "#221b15", "wood", "#1a1f16", "grass", "#1c2017", "farmland", "#1d1f17", "#1d1a15"], "fill-opacity": .9 } },
@@ -36,7 +41,7 @@ window.SF_MAP_STYLE = function () {
       road("road-primary", primary, 7, "#5a3f2b", w([7, .5, 14, 5, 18, 26])),
       road("road-major-case", major, 6, "#1b1512", w([6, 1.4, 14, 8, 18, 34])),
       road("road-major", major, 5, "#8a4a22", w([5, .6, 10, 1.8, 14, 6, 18, 30])),
-      { id: "water-name", type: "symbol", source: SRC, "source-layer": "water_name", filter: ["==", ["geometry-type"], "Point"], layout: { "text-field": NAME, "text-font": ["Noto Sans Italic"], "text-size": 12 }, paint: { "text-color": "#5f7a8c", "text-halo-color": "#13202a", "text-halo-width": 1.2 } },
+      { id: "water-name", type: "symbol", source: SRC, "source-layer": "water_name", filter: ["==", ["geometry-type"], "Point"], layout: { "text-field": NAME, "text-font": REG, "text-size": 12 }, paint: { "text-color": "#5f7a8c", "text-halo-color": "#13202a", "text-halo-width": 1.2 } },
       { id: "road-name", type: "symbol", source: SRC, "source-layer": "transportation_name", minzoom: 12.5,
         filter: ["match", ["get", "class"], ["motorway", "trunk", "primary", "secondary", "tertiary", "minor"], true, false],
         layout: { "symbol-placement": "line", "text-field": NAME, "text-font": REG, "text-size": ["interpolate", ["linear"], ["zoom"], 13, 10, 17, 13], "text-max-angle": 30, "symbol-spacing": 350, "text-padding": 4 },

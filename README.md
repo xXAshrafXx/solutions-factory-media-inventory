@@ -10,6 +10,7 @@ The website is built from one Excel file. Edit the Excel, run **Build**, upload 
 | `build.py` | Turns the Excel + photos into the website (`dist/` and `dist.zip`) |
 | `app/` | Website code: `app.js` (slides, map, shortlist), `app.css` (design), `mapstyle.js` (map colours and labels), `pdf.js` (shortlist PDF), `_body.html` (page markup) |
 | `vendor/` | Map library (MapLibre GL), PDF library, fonts, logo, backgrounds |
+| `link-coords.json` | Exact pin positions read from the Google Maps links (made by the build – keep it) |
 | `.vscode/tasks.json` | One-click tasks for VS Code |
 
 ## First time in VS Code (Windows)
@@ -23,6 +24,11 @@ The website is built from one Excel file. Edit the Excel, run **Build**, upload 
 3. **Terminal → Run Task… → 3. Preview website**, then open http://localhost:8080 in your browser. Stop it with Ctrl+C in the terminal.
 4. Upload `dist.zip` at **vercel.com/drop** (same project name keeps the same link).
 
+## Map pins
+- A location's pin is placed where its **Google Maps Link** points. The build reads the exact position from the link (first time only, needs internet) and keeps it in `link-coords.json`.
+- Locations without a link use the **Coordinates** column. The build lists any pin that was far from the Excel coordinates, so you can correct the Excel.
+- Best result: give every location a Google Maps link (share → copy link from the Google Maps app).
+
 ## Changing the design or code
 - Colours, sizes, fonts: `app/app.css` (brand orange is `--o`).
 - Slide text and behaviour: `app/app.js`.
@@ -33,7 +39,7 @@ Run the build again after any change – the site in `dist/` is generated, never
 ## Why it is fast
 - First load is only the page, CSS, app script, fonts and one background (~400 KB).
 - Photos become WebP in two sizes (480 px thumbnails, 1280 px main), load per slide, and the next photo is preloaded.
-- The map library (~300 KB compressed) loads in the background after the cover; the PDF library loads only when someone downloads a PDF.
+- The map is built in the background while the cover is showing (already framed on the overview), so it is ready when the tour starts. Map label fonts are served from this site, and the map's tile index is requested as soon as the page opens. The map library (~300 KB compressed) is never part of the first load; the PDF library loads only when someone downloads a PDF.
 - Every file has a content hash in its name and browsers cache it for a year (`vercel.json`).
 
 ## Links to a slide

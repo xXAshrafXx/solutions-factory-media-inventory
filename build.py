@@ -6,7 +6,7 @@ usage: python build.py            (uses Solutions-Factory-Inventory.xlsx, photos
 Produces dist/ (static site for Vercel) and dist.zip. Prints a validation report.
 Only rows with Status = Live are published. Internal columns are never copied.
 """
-import sys, os, re, json, hashlib, shutil, subprocess, zipfile
+import sys, os, re, json, math, hashlib, shutil, subprocess, zipfile, urllib.request, urllib.error, urllib.parse
 from openpyxl import load_workbook
 from PIL import Image
 
@@ -22,6 +22,51 @@ ESBUILD = find_esbuild()
 SIZES = {"t": 480, "m": 1280}
 
 def h8(b): return hashlib.sha1(b).hexdigest()[:8]
+
+# ---- exact pin positions from the Google Maps links ----
+# A short link (maps.app.goo.gl/...) redirects to a full Google Maps address that contains the
+# exact coordinates. They are looked up once and kept in link-coords.json, so later builds are
+# fast and work offline. When a link gives coordinates, they win over the Excel coordinates.
+LINKCACHE = os.path.join(HERE, "link-coords.json")
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"}
+def coords_in(url):
+    for pat in (r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)",                 # exact place pin
+                r"/maps/search/(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)",     # dropped pin
+                r"[?&](?:q|query|ll)=(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)",
+                r"/maps/place/(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)",
+                r"@(-?\d+\.\d+),(-?\d+\.\d+)"):                    # map centre (least exact)
+        m = re.search(pat, url.replace("%2C", ",").replace("%20", " "))
+        if m: return [float(m.group(1)), float(m.group(2))]
+    return None
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a): return None
+def resolve_link(url):
+    """Follow redirects by hand (max 5) until an address with coordinates appears."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    for _ in range(5):
+        c = coords_in(url)
+        if c: return c
+        try:
+            r = opener.open(urllib.request.Request(url, headers=UA), timeout=15); body = r.read(200000).decode("utf-8", "ignore")
+            return coords_in(body)                                           # no redirect: look in the page
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"): url = urllib.parse.urljoin(url, e.headers["Location"]); continue
+            raise
+    return coords_in(url)
+def link_coords(links):
+    cache = json.load(open(LINKCACHE, encoding="utf-8")) if os.path.exists(LINKCACHE) else {}
+    todo = [l for l in links if l and l not in cache]
+    if todo: print(f"Looking up {len(todo)} new Google Maps link(s)...")
+    changed, offline = False, 0
+    for l in todo:
+        try: cache[l] = resolve_link(l); changed = True
+        except Exception as e: offline += 1                                     # no internet: try again next build
+    if offline: print(f"  note: {offline} link(s) could not be looked up (no internet?) - Excel coordinates used for those")
+    if changed: json.dump(dict(sorted(cache.items())), open(LINKCACHE, "w", encoding="utf-8"), indent=1)
+    return cache
+def km(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    return 6371 * 2 * math.asin(math.sqrt(math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2))
 
 def read_excel(path):
     wb = load_workbook(path, data_only=True)
@@ -80,6 +125,18 @@ def build(xlsx, photos, out):
                           exact=s(r["Exact Location"]).lower() == "yes", photos=[{"src": p, "label": (lab[i] if i < len(lab) and lab[i] else None)} for i, p in enumerate(ph)]))
     if errs:
         print("ERRORS – nothing built:"); [print("  -", e) for e in errs]; raise SystemExit(1)
+    # pins: take the exact position from the Google Maps link when there is one
+    lc = link_coords(sorted({i["link"] for i in items if i["link"]})); moved = []
+    for it in items:
+        c = lc.get(it["link"]) if it["link"] else None
+        if not c or not (20 < c[0] < 35 and 24 < c[1] < 37): continue
+        if it["lat"] is not None:
+            d = km((it["lat"], it["lon"]), c)
+            if d > 0.15: moved.append((it["code"], d, c))
+        it["lat"], it["lon"], it["exact"] = round(c[0], 6), round(c[1], 6), True
+    if moved:
+        print(f"Pins moved to the Google Maps link position ({len(moved)}) - consider updating the Excel coordinates:")
+        for code, d, c in sorted(moved, key=lambda x: -x[1]): print(f"  {code}: {d:.1f} km off  ->  {c[0]:.6f}, {c[1]:.6f}")
     # keep Areas-sheet order, then sheet order inside each area
     items.sort(key=lambda x: names.index(x["area"]))
 
@@ -113,6 +170,7 @@ def build(xlsx, photos, out):
             print("note: minifier could not start, using unminified files:", e)
         return src.encode("utf-8")
     V = os.path.join(HERE, "vendor"); A = os.path.join(HERE, "app")
+    shutil.copytree(f"{V}/glyphs", f"{out}/glyphs")   # map label fonts, served from this site (fast) instead of the map server
     def webp(path, q):
         im = Image.open(path).convert("RGB"); import io; b = io.BytesIO(); im.save(b, "WEBP", quality=q, method=5); return b.getvalue()
     fm = asset("montserrat", open(f"{V}/Montserrat.woff2", "rb").read(), "woff2")
@@ -153,6 +211,7 @@ def build(xlsx, photos, out):
     json.dump({"headers": [
         {"source": "/assets/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
         {"source": "/img/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}]},
+        {"source": "/glyphs/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=2592000"}]},
         {"source": "/", "headers": [{"key": "Cache-Control", "value": "public, max-age=0, must-revalidate"}]}]}, open(f"{out}/vercel.json", "w"), indent=1)
     z = out.rstrip("/") + ".zip"
     if os.path.exists(z): os.remove(z)

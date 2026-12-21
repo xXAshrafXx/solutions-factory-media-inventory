@@ -55,6 +55,10 @@ function toggleSL(code) { var k = SL.indexOf(code); if (k > -1) SL.splice(k, 1);
 function slItems() { return SL.map(byCode).filter(Boolean); }
 var tt; function toast(m) { var t = $("toast"); if (t) t.remove(); t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); t.textContent = m; document.body.appendChild(t); clearTimeout(tt); tt = setTimeout(function () { t.remove(); }, 1700); }
 
+/* ---------- map data: ask for the tile index right away (tiny), so the map skips that slow round trip later ---------- */
+var TILEJSON = window.fetch ? fetch("https://tiles.openfreemap.org/planet").then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }) : Promise.resolve(null);
+var GLYPHS = /^https?:$/.test(location.protocol) ? location.href.replace(/[?#].*$/, "").replace(/[^/]*$/, "") + "glyphs/{fontstack}/{range}.pbf" : null;
+
 /* ---------- lazy loaders ---------- */
 var loaded = {};
 function loadScript(src) { return loaded[src] || (loaded[src] = new Promise(function (ok, bad) { var s = document.createElement("script"); s.src = src; s.async = true; s.onload = ok; s.onerror = function () { delete loaded[src]; bad(new Error("load " + src)); }; document.head.appendChild(s); })); }
@@ -73,8 +77,8 @@ function feats(list) {
   return { type: "FeatureCollection", features: list.filter(hasLoc).map(function (s) {
     return { type: "Feature", id: ALLITEMS.indexOf(s), geometry: { type: "Point", coordinates: [s.lon, s.lat] }, properties: { code: s.code, star: inSL(s.code) ? 1 : 0 } }; }) };
 }
-function newMap(container, opts) {
-  var o = { container: container, style: window.SF_MAP_STYLE(), center: [31.24, 30.04], zoom: 9, minZoom: 4.5, maxZoom: 18, maxBounds: [[20, 18], [42, 35]],
+function newMap(container, opts, tj) {
+  var o = { container: container, style: window.SF_MAP_STYLE(tj, GLYPHS), refreshExpiredTiles: false, center: [31.24, 30.04], zoom: 9, minZoom: 4.5, maxZoom: 18, maxBounds: [[20, 18], [42, 35]],
     dragRotate: false, pitchWithRotate: false, touchPitch: false, attributionControl: { compact: true }, fadeDuration: 150 };
   for (var k in opts) o[k] = opts[k];
   var m = new maplibregl.Map(o); m.touchZoomRotate.disableRotation(); m.keyboard.disableRotation();
@@ -88,9 +92,9 @@ function pinPaint(big) {
 }
 function initMap() {
   if (mapReady) return mapReady;
-  mapReady = mapLib().then(function () {
+  mapReady = Promise.all([mapLib(), TILEJSON]).then(function (r) {
     return new Promise(function (ok, bad) {
-      var m; try { m = newMap("map", {}); } catch (e) { bad(e); return; }
+      var m; try { m = newMap("map", {}, r[1]); } catch (e) { bad(e); return; }
       m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
       m.on("load", function () {
         m.addSource("ctx", { type: "geojson", data: EMPTY });
@@ -142,7 +146,6 @@ function hoverPin(f, inFocus) {
 function hidePopup() { if (popup) popup.remove(); if (MAP) hoverPin(null); }
 function pinStars() {
   if (MAP) { MAP.getSource("pts").setData(feats(LISTS.pts)); MAP.getSource("ctx").setData(feats(LISTS.ctx)); }
-  if (MINI && MINI.getSource("all")) MINI.getSource("all").setData(feats(ALLITEMS));
 }
 /* camera padding = the part of the screen not covered by the top bar, nav and text panel */
 function pads() {
@@ -164,6 +167,22 @@ function fit(m, list, maxZ) {
   var far = Math.abs(m.getZoom() - cam.zoom) > 3;
   m.flyTo({ center: cam.center, zoom: cam.zoom, bearing: 0, duration: far ? 1700 : 1100, curve: 1.3, essential: true });
 }
+/* Build the map in the background (hidden) while the visitor reads the cover, already framed on the
+   overview, so its tiles are downloaded before "Start the tour" is clicked. */
+function warmMap() {
+  if (warmMap.done) return; warmMap.done = 1;
+  var start = function () {
+    mapLib().then(function () { if (window.maplibregl && maplibregl.prewarm) maplibregl.prewarm(); return initMap(); }).then(function (m) {
+      if (!m || mapMode || mapShown) return;
+      LISTS = { pts: S, ctx: [] }; pinStars();
+      var b = new maplibregl.LngLatBounds(); S.filter(hasLoc).forEach(function (s) { b.extend([s.lon, s.lat]); });
+      var mp = $("map"), W = mp.clientWidth, H = mp.clientHeight, mob = MOB.matches;
+      var pad = mob ? { top: $("top").offsetHeight + 24, bottom: Math.min(H * .4, 260) + 28, left: 40, right: 40 } : { top: 90, bottom: 96, left: Math.min(486, W * .4), right: 70 };
+      var cam = m.cameraForBounds(b, { padding: pad, maxZoom: 12 }); if (cam) m.jumpTo(cam);
+    }).catch(function () {});
+  };
+  if (document.readyState == "complete") setTimeout(start, 300); else addEventListener("load", function () { setTimeout(start, 300); });
+}
 function reduced() { return matchMedia("(prefers-reduced-motion:reduce)").matches; }
 function setMap(mode, list, maxZ, ctx) {
   var b = document.body; b.classList.remove("m-full", "m-half"); if (mode) b.classList.add("m-" + mode);
@@ -181,40 +200,14 @@ function hoverCode(code, on) { /* area-slide tile <-> pin highlight */
   hoverPin(on ? { id: ALLITEMS.indexOf(s), properties: { code: code }, geometry: { coordinates: [s.lon, s.lat] } } : null, true);
 }
 
-/* ---------- small location map inside the screen panel ---------- */
-var MINI = null, miniReady = null, miniMk = null, miniShown = false;
-function initMini() {
-  if (miniReady) return miniReady;
-  miniReady = mapLib().then(function () {
-    return new Promise(function (ok, bad) {
-      var el = document.createElement("div"); el.className = "mini"; ($("gm") || document.body).appendChild(el);
-      var m; try { m = newMap(el, { zoom: 14, cooperativeGestures: true, minZoom: 8 }); } catch (e) { el.remove(); bad(e); return; }
-      m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-      var pin = document.createElement("div"); pin.className = "mpin";
-      miniMk = new maplibregl.Marker({ element: pin, anchor: "bottom" });
-      m.on("load", function () {
-        m.addSource("all", { type: "geojson", data: feats(ALLITEMS) });
-        m.addLayer({ id: "all", type: "circle", source: "all", paint: pinPaint(false) });
-        m.on("click", "all", function (e) { var f = e.features[0]; if (!f) return; var k = slideOf(f.properties.code); if (k > -1) go(k); });
-        m.on("mouseenter", "all", function () { m.getCanvas().style.cursor = "pointer"; });
-        m.on("mouseleave", "all", function () { m.getCanvas().style.cursor = ""; });
-        ok(m);
-      });
-    });
-  }).then(function (m) { return (MINI = m); }, function (e) { console.error(e); miniReady = null; return null; });
-  return miniReady;
-}
-function showMini(s) {
-  if (!hasLoc(s)) return;
-  initMini().then(function (m) {
-    var g = $("gm"), x = slides[cur]; if (!m || !g || x.t != "screen" || S[x.i] !== s) { if (g) g.classList.add("fail"); return; }
-    var el = m.getContainer(); if (el.parentNode !== g) g.insertBefore(el, g.firstChild);
-    m.resize(); m.getSource("all").setData(feats(ALLITEMS)); m.setFilter("all", ["!=", ["get", "code"], s.code]); collapseAttrib(m);
-    var c = [s.lon, s.lat]; miniMk.setLngLat(c).addTo(m);
-    if (!miniShown || reduced() || m.getCenter().distanceTo(maplibregl.LngLat.convert(c)) > 25000) m.jumpTo({ center: c, zoom: 15 });
-    else m.flyTo({ center: c, zoom: 15, duration: 1100, essential: true });
-    miniShown = true; g.classList.add("ready");
-  });
+/* ---------- Google Maps view inside the screen panel ---------- */
+function loadGM(s) {
+  var g = $("gm"); if (!g || g.querySelector("iframe")) return;
+  var f = document.createElement("iframe"); f.title = "Google Maps – " + s.name; f.allowFullscreen = true;
+  f.setAttribute("referrerpolicy", "no-referrer-when-downgrade");
+  f.onload = function () { g.classList.add("ready"); };
+  f.src = "https://maps.google.com/maps?q=" + s.lat + "," + s.lon + "&z=15&hl=en&output=embed"; /* same link as the original site: shows the red pin */
+  g.insertBefore(f, g.firstChild);
 }
 
 /* ---------- photos ---------- */
@@ -285,7 +278,7 @@ function go(n) {
     h = '<div class="hero in"><img class="biglogo" src="' + ASSET.logo + '" alt="Solutions Factory" width="260" height="122">' + labelHTML(brand(S)) +
       '<h1 class="h">' + (u == "screen" ? "Screens" : u == "billboard" ? "Billboards" : "Media") + ' inventory 2026</h1><p>Every ' + (u == "location" ? "outdoor location" : u) + ' in our network, with photos, sizes and map locations.</p>' + statsHTML(S, AREAS.length) +
       '<div class="cta"><button class="btn pri" data-go="1">Start the tour <span aria-hidden="true">→</span></button><button class="btn sec" data-act="all">▦ Browse all ' + u + 's</button></div><div class="hint">Use <kbd>←</kbd> <kbd>→</kbd> to move between slides and <kbd>S</kbd> to shortlist.</div></div>';
-    if (!mapReady) { var warm = function () { mapLib().catch(function () {}); }; if ("requestIdleCallback" in window) requestIdleCallback(warm, { timeout: 3000 }); else setTimeout(warm, 1500); }
+    warmMap();
   }
   if (x.t == "over") { setMap("full", S, 12);
     h = '<div class="card in">' + labelHTML(brand(S)) + '<h2 class="h">' + nw("The network") + "</h2><p>" + plural(S.length, u) + " in " + AREAS.length + " areas. Choose an area, or click a pin on the map.</p><div class=\"legend\">" +
@@ -324,9 +317,9 @@ function panel(i) {
   $("panel").innerHTML = '<div class="in" style="display:contents">' + labelHTML(itemBrand(s)) + '<div class="ey">' + E(s.area) + " · " + (k + 1) + " of " + ai.length + '</div><h1 class="h">' + E(s.name) + '</h1><div class="code">' + E(s.code) + "</div><div class=\"specs\">" + specs + "</div>" + th +
     '<div class="acts">' + starBtn(s.code) +
     (g ? '<a class="btn sec" target="_blank" rel="noopener" href="' + E(g) + '">Google Maps <span aria-hidden="true">↗</span></a>' : '<span class="btn sec dis">Location soon</span>') + "</div>" +
-    (loc ? '<div class="gmap" id="gm"><div class="cap">📍 ' + E(s.area) + '</div><div class="gload">Loading map…</div><a class="gfail" href="' + E(g) + '" target="_blank" rel="noopener">Map unavailable – open in Google Maps ↗</a></div>' + (s.exact ? "" : '<div class="note">Pin position is approximate.</div>') : "") + nh + "</div>";
+    (loc ? '<div class="gmap" id="gm"><div class="cap">📍 ' + E(s.area) + '</div><div class="gload">Loading Google Maps…</div></div>' + (s.exact ? "" : '<div class="note">Pin position is approximate.</div>') : "") + nh + "</div>";
   $("panel").scrollTop = 0; clearTimeout(panel.t);
-  if (loc) panel.t = setTimeout(function () { showMini(s); }, MINI ? 0 : 350);
+  if (loc) panel.t = setTimeout(function () { loadGM(s); }, 350); /* short delay: quick slide-flipping does not load every map */
 }
 function clickAct(e) {
   var b = e.target.closest("button"); if (!b) return; var d = b.dataset;

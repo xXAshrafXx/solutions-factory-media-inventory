@@ -55,14 +55,12 @@ body.s-screen #panel{transform:none}
 .thumbs img{width:100%;height:100%;object-fit:cover;display:block}
 .thumbs span{position:absolute;left:0;right:0;bottom:0;font-size:10.5px;background:rgba(13,9,8,.78);padding:2px 4px}
 .gmap{position:relative;flex:1 0 210px;min-height:210px;margin-top:14px;border-radius:6px;overflow:hidden;background:#1b1512;border:1px solid rgba(255,255,255,.12)}
-.gmap .mini{position:absolute;inset:0;opacity:0;transition:opacity .4s}
-.gmap.ready .mini{opacity:1}
+.gmap iframe{position:absolute;z-index:1;inset:0;width:100%;height:100%;border:0} /* drawn over the "Loading" text as soon as Google paints */
 .gmap .cap{position:absolute;z-index:3;left:8px;top:8px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;background:rgba(13,9,8,.82);padding:4px 8px;border-radius:3px;pointer-events:none}
-.gload,.gfail{position:absolute;inset:0;display:grid;place-items:center;color:#cdb8aa;font-size:13px;text-align:center;padding:20px}
+.gload{position:absolute;inset:0;display:grid;place-items:center;color:#cdb8aa;font-size:13px;text-align:center;padding:20px}
 .gload::before{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.05) 50%,transparent 70%) 0 0/200% 100%;animation:shim 1.4s linear infinite}
 @keyframes shim{to{background-position:-200% 0}}
-.gfail{display:none;z-index:2;text-decoration:underline;text-underline-offset:3px}
-.gmap.ready .gload,.gmap.fail .gload{display:none}.gmap.fail .gfail{display:grid}
+.gmap.ready .gload{display:none}
 .note{font-size:12px;color:#cdb8aa;margin-top:7px}
 .upnext{display:flex;align-items:center;gap:10px;margin-top:12px;padding:8px 12px 8px 8px;border-radius:6px;border:1px solid var(--ln);text-align:left;width:100%;transition:border-color .2s,background .2s}
 .upnext:hover{border-color:var(--o);background:rgba(242,113,33,.08)}
@@ -95,7 +93,6 @@ body.m-full #mapwrap,body.m-half #mapwrap{opacity:1;visibility:visible;transitio
 .tip .maplibregl-popup-content b{display:block;padding:8px 10px 0;font-size:13px;line-height:1.3}
 .tip .maplibregl-popup-content small{display:block;padding:2px 10px 9px;color:var(--mu);font-size:11.5px}
 .tip .maplibregl-popup-tip{border-top-color:rgba(242,113,33,.6)!important;border-bottom-color:rgba(242,113,33,.6)!important}
-.mpin{width:30px;height:40px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 40'%3E%3Cpath d='M15 39C15 39 2 23.6 2 14.5 2 7 7.8 1.5 15 1.5S28 7 28 14.5C28 23.6 15 39 15 39Z' fill='%23f27121' stroke='%23fff' stroke-width='2.5'/%3E%3Ccircle cx='15' cy='14.5' r='5' fill='%23fff'/%3E%3C/svg%3E") center/contain no-repeat;filter:drop-shadow(0 4px 6px rgba(0,0,0,.5))}
 
 /* top bar */
 #top{position:absolute;z-index:10;left:0;right:0;top:0;display:flex;align-items:center;gap:18px;padding:16px 26px;background:linear-gradient(rgba(13,9,8,.85),rgba(13,9,8,0));pointer-events:none}
@@ -259,3 +256,11 @@ html,body{height:100dvh}
 :focus{outline:none}
 :focus-visible{outline:2px solid var(--o2);outline-offset:2px}
 .tab:focus-visible,.fc:focus-visible{outline-offset:-2px}
+
+/* scrollbars: thin and on-brand (Chrome, Edge, Firefox; Safari uses the ::-webkit rules) */
+#panel,.ag,#grid,.dlist{scrollbar-width:thin;scrollbar-color:rgba(242,113,33,.45) transparent}
+#panel:hover,.ag:hover,#grid:hover,.dlist:hover{scrollbar-color:rgba(242,113,33,.8) transparent}
+#panel::-webkit-scrollbar,.ag::-webkit-scrollbar,#grid::-webkit-scrollbar,.dlist::-webkit-scrollbar{width:8px;height:8px}
+#panel::-webkit-scrollbar-track,.ag::-webkit-scrollbar-track,#grid::-webkit-scrollbar-track,.dlist::-webkit-scrollbar-track{background:transparent}
+#panel::-webkit-scrollbar-thumb,.ag::-webkit-scrollbar-thumb,#grid::-webkit-scrollbar-thumb,.dlist::-webkit-scrollbar-thumb{background:rgba(242,113,33,.45);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+#panel::-webkit-scrollbar-thumb:hover,.ag::-webkit-scrollbar-thumb:hover,#grid::-webkit-scrollbar-thumb:hover,.dlist::-webkit-scrollbar-thumb:hover{background-color:var(--o)}
