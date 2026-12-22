@@ -52,3 +52,6 @@ The main map (MapLibre) needs WebGL 2 on a real graphics card. Visitors automati
 - the browser loses the graphics card while the map is open (driver reset, waking from sleep, too many tabs) and does not get it back within 3 seconds.
 
 To see the backup map on your own PC, open the site with `?lite` at the end of the address (e.g. `http://localhost:8080/?lite#/map`).
+
+## Prices
+The **Monthly Rate EGP** column in the Excel is shown on the site (screen panel, tiles, shortlist total, PDF). Empty = "On request". Visitors can hide all prices with the **Prices** button (or the P key); a link ending in `?prices=off` opens with prices hidden.

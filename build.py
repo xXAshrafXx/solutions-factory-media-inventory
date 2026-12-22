@@ -77,10 +77,13 @@ def read_excel(path):
             "Google Maps Link", "Coordinates (lat, lon)", "Exact Location", "Photos (file names)", "Photo Labels"]
     miss = [n for n in need if n not in col]
     if miss: raise SystemExit("Missing columns in Inventory sheet: " + ", ".join(miss))
+    rate_col = next((i for h, i in col.items() if h.lower().startswith("monthly rate")), None)   # optional price column
     rows = []
     for r in ws.iter_rows(min_row=2, values_only=True):
         if not any(v not in (None, "") for v in r): continue
-        rows.append({n: r[col[n]] for n in need})
+        d = {n: r[col[n]] for n in need}
+        d["_rate"] = r[rate_col] if rate_col is not None else None
+        rows.append(d)
     areas = []
     for r in wb["Areas"].iter_rows(min_row=2, values_only=True):
         if r and r[0]: areas.append({"name": str(r[0]).strip(), "short": str(r[1]).strip() if len(r) > 1 and r[1] else str(r[0]).strip()})
@@ -114,6 +117,11 @@ def build(xlsx, photos, out):
         else: warns.append(f"{code}: no coordinates – no map pin")
         link = s(r["Google Maps Link"])
         if link and not link.startswith("https://"): errs.append(f"{code}: Google Maps link must start with https://")
+        price = r.get("_rate")
+        if price in (None, ""): price = None
+        else:
+            try: price = int(round(float(str(price).replace(",", "").replace("EGP", "").strip())))
+            except Exception: errs.append(f"{code}: Monthly Rate must be a number (e.g. 250000)"); price = None
         ph = [p.strip() for p in s(r["Photos (file names)"]).split(";") if p.strip()]
         lab = [p.strip() for p in s(r["Photo Labels"]).split(";")]
         if not ph: errs.append(f"{code}: no photos")
@@ -122,7 +130,7 @@ def build(xlsx, photos, out):
         items.append(dict(code=code, type=typ, area=area, name=s(r["Name"]), faces=faces, flab=s(r["Faces Label"]) or None,
                           sizes=[x.strip() for x in s(r["Sizes (one per line)"]).split("\n") if x.strip()], dur=s(r["Ad Duration"]) or None,
                           mat=s(r["Material (static)"]) or None, light=s(r["Lighting (static)"]) or None, link=link or None, lat=lat, lon=lon,
-                          exact=s(r["Exact Location"]).lower() == "yes", photos=[{"src": p, "label": (lab[i] if i < len(lab) and lab[i] else None)} for i, p in enumerate(ph)]))
+                          exact=s(r["Exact Location"]).lower() == "yes", price=price, photos=[{"src": p, "label": (lab[i] if i < len(lab) and lab[i] else None)} for i, p in enumerate(ph)]))
     if errs:
         print("ERRORS – nothing built:"); [print("  -", e) for e in errs]; raise SystemExit(1)
     # pins: take the exact position from the Google Maps link when there is one

@@ -52,6 +52,21 @@ try { SL = JSON.parse(localStorage.getItem("sf-shortlist-v2") || "[]").filter(by
 function saveSL() { try { localStorage.setItem("sf-shortlist-v2", JSON.stringify(SL)); } catch (e) {} $("sln").textContent = SL.length; pinStars(); }
 function inSL(code) { return SL.indexOf(code) > -1; }
 function toggleSL(code) { var k = SL.indexOf(code); if (k > -1) SL.splice(k, 1); else SL.push(code); saveSL(); toast(k > -1 ? "Removed from shortlist" : "Added to shortlist (" + SL.length + ")"); return k < 0; }
+/* ---------- prices: monthly rate (EGP, excl. VAT) from the Excel; one button shows / hides them everywhere.
+   The choice is kept in this browser. A link with ?prices=off (or on) sets it for that visit. ---------- */
+var PRICES = true;
+try { var pv = localStorage.getItem("sf-prices"); if (pv != null) PRICES = pv == "1"; } catch (e) {}
+try { var pq = (location.search.match(/[?&]prices=(on|off)\b/) || [])[1]; if (pq) PRICES = pq == "on"; } catch (e) {}
+var HASPRICE = ALLITEMS.some(function (s) { return s.price != null; });
+function money(n) { return Math.round(n).toLocaleString("en-US") + " EGP"; }
+function priceTxt(s) { return s.price != null ? money(s.price) : "On request"; }
+function priceSum(list) { var t = 0, miss = 0; list.forEach(function (s) { if (s.price != null) t += s.price; else miss++; }); return { t: t, miss: miss }; }
+function totalTxt(list) { var p = priceSum(list); return (p.t ? money(p.t) + " / month" : "On request") + (p.t && p.miss ? " + " + p.miss + " on request" : ""); }
+function applyPrices() {
+  document.body.classList.toggle("noprice", !PRICES || !HASPRICE);
+  var b = $("pb"); if (!b) return; b.hidden = !HASPRICE; b.setAttribute("aria-pressed", PRICES); b.classList.toggle("on", PRICES); $("pbt").textContent = PRICES ? "Prices on" : "Prices off";
+}
+function togglePrices() { PRICES = !PRICES; try { localStorage.setItem("sf-prices", PRICES ? "1" : "0"); } catch (e) {} applyPrices(); toast(PRICES ? "Prices shown" : "Prices hidden"); }
 function slItems() { return SL.map(byCode).filter(Boolean); }
 var tt; function toast(m) { var t = $("toast"); if (t) t.remove(); t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); t.textContent = m; document.body.appendChild(t); clearTimeout(tt); tt = setTimeout(function () { t.remove(); }, 1700); }
 
@@ -340,7 +355,7 @@ function go(n) {
   }
   if (x.t == "area") { var ids = ofA(x.a), l = idxs(ids); setMap("half", l, 14, S.filter(function (s) { return s.area != x.a; }));
     h = '<div class="area in">' + labelHTML(brand(l)) + '<h1 class="h">' + nw(x.a) + "</h1>" + statsHTML(l) + '<div class="ag">' +
-      ids.map(function (i) { var s = S[i]; return '<button class="at" data-code="' + E(s.code) + '"><img src="' + imgT(s.photos[0]) + '" alt="" loading="lazy" decoding="async" width="320" height="200">' + (inSL(s.code) ? '<span class="st" aria-label="Shortlisted">★</span>' : "") + "<b>" + E(s.name) + "</b><small>" + E(s.code) + " · " + E(sizeHead(s)) + "</small></button>"; }).join("") + "</div></div>";
+      ids.map(function (i) { var s = S[i]; return '<button class="at" data-code="' + E(s.code) + '"><img src="' + imgT(s.photos[0]) + '" alt="" loading="lazy" decoding="async" width="320" height="200">' + (inSL(s.code) ? '<span class="st" aria-label="Shortlisted">★</span>' : "") + "<b>" + E(s.name) + "</b><small>" + E(s.code) + " · " + E(sizeHead(s)) + '</small><em class="pr">' + E(priceTxt(s)) + "</em></button>"; }).join("") + "</div></div>";
     preload(ids.slice(0, 1).map(function (i) { return S[i].photos[0]; }));
   }
   if (x.t == "screen") { setMap(""); var s = S[x.i]; showPhoto(s.photos[0]); panel(x.i);
@@ -348,7 +363,7 @@ function go(n) {
   }
   if (x.t == "end") { setMap(""); var L2 = slItems(), n = L2.length;
     h = '<div class="hero in"><img class="biglogo" src="' + ASSET.logo + '" alt="Solutions Factory" width="260" height="122"><h1 class="h">Thank you</h1><p>' +
-      (n ? "Your shortlist has " + plural(n, unitWord(L2)) + " with " + faces(L2) + " faces. Download it as one PDF to share with your client." : "Which locations fit your campaign? Press ☆ on any of them and it will be added to your shortlist.") +
+      (n ? "Your shortlist has " + plural(n, unitWord(L2)) + " with " + faces(L2) + " faces" + '<span class="pr">, ' + E(totalTxt(L2)) + " excl. VAT</span>" + ". Download it as one PDF to share with your client." : "Which locations fit your campaign? Press ☆ on any of them and it will be added to your shortlist.") +
       '</p><div class="cta">' + (n ? '<button class="btn pri" data-act="pdf">⭳ Download shortlist PDF</button><button class="btn sec" data-act="sl">★ View shortlist</button>' : '<button class="btn pri" data-act="all">▦ Browse all</button>') +
       '<button class="btn sec" data-go="0">↺ Start again</button></div></div>';
   }
@@ -362,7 +377,8 @@ function panel(i) {
   var specs = '<div class="spec"><small>Faces</small><b>' + E(facesTxt(s)) + '</b></div><div class="spec"><small>Size</small><b>' + E(hd) + "</b>" + (sub ? "<i>" + E(sub) + "</i>" : "") + "</div>" +
     (s.sizes.length > 1 ? '<div class="spec wide"><small>All sizes</small><i>' + s.sizes.map(E).join("<br>") + "</i></div>" : "") +
     (s.type == "Static" ? (s.mat ? '<div class="spec wide"><small>Material</small><b>' + E(s.mat) + "</b></div>" : "") + (s.light ? '<div class="spec wide"><small>Lighting</small><b>' + E(s.light) + "</b></div>" : "")
-      : (s.dur ? '<div class="spec wide"><small>Ad duration</small><b>' + E(s.dur) + "</b></div>" : ""));
+      : (s.dur ? '<div class="spec wide"><small>Ad duration</small><b>' + E(s.dur) + "</b></div>" : "")) +
+    (HASPRICE ? '<div class="spec wide pr"><small>Monthly rate</small><b>' + E(priceTxt(s)) + "</b>" + (s.price != null ? "<i>per month · excl. VAT</i>" : "") + "</div>" : "");
   var th = s.photos.length > 1 ? '<div class="thumbs">' + s.photos.map(function (p, k) { return '<button class="' + (k ? "" : "on") + '" data-k="' + k + '" aria-pressed="' + !k + '" aria-label="Photo ' + (k + 1) + '"><img src="' + imgT(p) + '" alt="" decoding="async"><span>' + E(p.label || (k ? "View " + (k + 1) : "Main view")) + "</span></button>"; }).join("") + "</div>" : "";
   var nxt = slides[cur + 1], nh = "";
   if (nxt && nxt.t == "screen") nh = '<button class="upnext" data-go="' + (cur + 1) + '"><img src="' + imgT(S[nxt.i].photos[0]) + '" alt="" loading="lazy"><span><small>Up next</small><b>' + E(S[nxt.i].name) + '</b></span><i aria-hidden="true">→</i></button>';
@@ -401,6 +417,7 @@ if (!document.documentElement.requestFullscreen) $("fs").hidden = true; $("fs").
 var lastFocus = null;
 function openSheet(id, focusSel) { lastFocus = document.activeElement; $(id).hidden = false; var f = $(id).querySelector(focusSel || "button"); if (f) setTimeout(function () { f.focus({ preventScroll: true }); }, 30); }
 function closeSheets() { var was = ["all", "sl", "help"].some(function (i) { return !$(i).hidden; }); ["all", "sl", "help"].forEach(function (i) { $(i).hidden = true; }); if (was) { refresh(); if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true }); } }
+$("pb").onclick = togglePrices; applyPrices();
 $("hb").onclick = function () { openSheet("help"); }; $("help").onclick = closeSheets;
 
 /* ---------- browse all ---------- */
@@ -412,7 +429,7 @@ function grid() {
     if (fA && fA != a) return;
     var ids = ofA(a).filter(function (i) { var s = S[i]; return (s.code + " " + s.name + " " + a + " " + s.sizes.join(" ") + " " + s.type).toLowerCase().indexOf(q) > -1; }); if (!ids.length) return;
     h += "<h3>" + E(a) + " · " + ids.length + '</h3><div class="g">' + ids.map(function (i) { var s = S[i];
-      return '<div class="tile" data-code="' + E(s.code) + '" role="button" tabindex="0"><img loading="lazy" decoding="async" src="' + imgT(s.photos[0]) + '" alt="" width="480" height="270"><button class="st' + (inSL(s.code) ? " on" : "") + '" data-s="' + E(s.code) + '" aria-label="Shortlist ' + E(s.name) + '" aria-pressed="' + inSL(s.code) + '" title="Add to shortlist">' + (inSL(s.code) ? "★" : "☆") + '</button><div class="tt"><b>' + E(s.name) + "</b><small>" + E(s.code) + " · " + (s.faces != null ? plural(s.faces, "face") + " · " : "") + E(s.sizes.map(dimOf).join(", ")) + "</small></div></div>"; }).join("") + "</div>";
+      return '<div class="tile" data-code="' + E(s.code) + '" role="button" tabindex="0"><img loading="lazy" decoding="async" src="' + imgT(s.photos[0]) + '" alt="" width="480" height="270"><button class="st' + (inSL(s.code) ? " on" : "") + '" data-s="' + E(s.code) + '" aria-label="Shortlist ' + E(s.name) + '" aria-pressed="' + inSL(s.code) + '" title="Add to shortlist">' + (inSL(s.code) ? "★" : "☆") + '</button><div class="tt"><b>' + E(s.name) + "</b><small>" + E(s.code) + " · " + (s.faces != null ? plural(s.faces, "face") + " · " : "") + E(s.sizes.map(dimOf).join(", ")) + '</small><em class="pr">' + E(priceTxt(s)) + "</em></div></div>"; }).join("") + "</div>";
   });
   $("grid").innerHTML = h || '<div class="empty">No locations match “' + E(q) + '”' + (fA ? " in " + E(fA) : "") + '.</div>';
 }
@@ -427,8 +444,8 @@ $("all").onclick = function (e) { if (e.target == this) closeSheets(); };
 /* ---------- shortlist drawer ---------- */
 function renderSL() {
   var L2 = slItems();
-  $("slsum").innerHTML = L2.length ? '<b style="color:#fff">' + plural(L2.length, unitWord(L2)) + '</b> · <b style="color:#fff">' + faces(L2) + "</b> faces" : "Nothing shortlisted yet.";
-  $("sllist").innerHTML = L2.length ? L2.map(function (s) { return '<div class="it"><img src="' + imgT(s.photos[0]) + '" alt=""><button class="t" data-code="' + E(s.code) + '"><b>' + E(s.name) + "</b><small>" + E(s.code + " · " + s.area + " · " + sizeHead(s)) + '</small></button><button class="x" data-x="' + E(s.code) + '" aria-label="Remove" title="Remove">✕</button></div>'; }).join("")
+  $("slsum").innerHTML = L2.length ? '<b style="color:#fff">' + plural(L2.length, unitWord(L2)) + '</b> · <b style="color:#fff">' + faces(L2) + "</b> faces" + '<span class="pr"><br>Total <b style="color:#fff">' + E(totalTxt(L2)) + "</b> · excl. VAT</span>" : "Nothing shortlisted yet.";
+  $("sllist").innerHTML = L2.length ? L2.map(function (s) { return '<div class="it"><img src="' + imgT(s.photos[0]) + '" alt=""><button class="t" data-code="' + E(s.code) + '"><b>' + E(s.name) + "</b><small>" + E(s.code + " · " + s.area + " · " + sizeHead(s)) + '</small><em class="pr">' + E(priceTxt(s)) + '</em></button><button class="x" data-x="' + E(s.code) + '" aria-label="Remove" title="Remove">✕</button></div>'; }).join("")
     : '<div class="empty">Press <b>☆ Add to shortlist</b> on any location (or the <b>S</b> key) to collect the ones your client likes. Then download them all as one PDF.</div>';
   $("slpdf").disabled = !L2.length; $("slpdf").style.opacity = L2.length ? 1 : .45;
 }
@@ -442,7 +459,7 @@ $("slclr").onclick = function () { if (!SL.length) return; if (!confirm("Remove 
 $("slpdf").onclick = exportPDF;
 $("slcp").onclick = function () {
   var L2 = slItems(); if (!L2.length) { toast("Shortlist is empty"); return; }
-  var txt = "Solutions Factory – Shortlist (" + plural(L2.length, unitWord(L2)) + ", " + faces(L2) + " faces)\n\n" + L2.map(function (s, k) { return (k + 1) + ". " + s.code + " – " + s.area + " – " + s.name + (s.faces != null ? " · " + plural(s.faces, "face") : "") + " · " + s.sizes.join(" / ") + (gurl(s) ? "\n   " + gurl(s) : ""); }).join("\n");
+  var txt = "Solutions Factory – Shortlist (" + plural(L2.length, unitWord(L2)) + ", " + faces(L2) + " faces" + (PRICES && HASPRICE ? ", " + totalTxt(L2) + ", excl. VAT" : "") + ")\n\n" + L2.map(function (s, k) { return (k + 1) + ". " + s.code + " – " + s.area + " – " + s.name + (s.faces != null ? " · " + plural(s.faces, "face") : "") + " · " + s.sizes.join(" / ") + (PRICES && HASPRICE ? " · " + priceTxt(s) + (s.price != null ? "/month" : "") : "") + (gurl(s) ? "\n   " + gurl(s) : ""); }).join("\n");
   function ok() { toast("Shortlist copied"); }
   function fb() { var ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); ok(); } catch (e) { toast("Copy not allowed here"); } ta.remove(); }
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, fb); else fb();
@@ -452,7 +469,7 @@ $("slcp").onclick = function () {
 function exportPDF() {
   var L2 = slItems(); if (!L2.length) { toast("Add locations to the shortlist first"); return; }
   var busy = document.createElement("div"); busy.id = "busy"; busy.textContent = "Preparing PDF…"; document.body.appendChild(busy);
-  pdfLib().then(function () { return window.buildShortlistPDF(L2, { logo: ASSET.logo, bg: ASSET.bg, pdfbg: ASSET.pdfbg, img: ASSET.img, gurl: gurl, faces: faces, plural: plural, unitWord: unitWord, dimOf: dimOf }); })
+  pdfLib().then(function () { return window.buildShortlistPDF(L2, { logo: ASSET.logo, bg: ASSET.bg, pdfbg: ASSET.pdfbg, img: ASSET.img, gurl: gurl, faces: faces, plural: plural, unitWord: unitWord, dimOf: dimOf, prices: PRICES && HASPRICE, priceTxt: priceTxt, totalTxt: totalTxt }); })
     .then(function () { toast("PDF downloaded"); }, function (e) { console.error(e); toast("Could not create the PDF – check your connection"); })
     .then(function () { busy.remove(); });
 }
@@ -466,7 +483,7 @@ addEventListener("keydown", function (e) {
   if ((k == " " || k == "Enter") && e.target.closest && e.target.closest("button,a,[role=button]")) return; /* let the focused control act */
   if (e.target.closest && e.target.closest(".maplibregl-map") && /^Arrow|^[+=-]$/.test(k)) return;   /* arrows pan a focused map */
   if (k == "ArrowRight" || k == "PageDown" || k == " ") { e.preventDefault(); go(cur + 1); } else if (k == "ArrowLeft" || k == "PageUp") { e.preventDefault(); go(cur - 1); }
-  else if (k == "Home") go(0); else if (k == "End") go(slides.length - 1); else if (k == "f" || k == "F") full(); else if (k == "a" || k == "A") openAll(); else if (k == "?") openSheet("help");
+  else if (k == "Home") go(0); else if (k == "End") go(slides.length - 1); else if (k == "f" || k == "F") full(); else if (k == "a" || k == "A") openAll(); else if (k == "?") openSheet("help"); else if ((k == "p" || k == "P") && HASPRICE) togglePrices();
   else if ((k == "s" || k == "S") && slides[cur].t == "screen") { toggleSL(S[slides[cur].i].code); refresh(); }
   else if ((k == "z" || k == "Z") && slides[cur].t == "screen") lightbox();
 }, true);

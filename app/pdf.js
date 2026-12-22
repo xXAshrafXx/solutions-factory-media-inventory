@@ -47,6 +47,7 @@ window.buildShortlistPDF = function (items, o) {
       row("Faces", String(s.flab || (s.faces != null ? s.faces : "–")), true);
       if (s.sizes.length) row("Size", s.sizes.join("\n"), s.sizes.length == 1 && s.sizes[0].length < 22);
       if (s.type == "Static") { if (s.mat) row("Material", s.mat, false); if (s.light) row("Lighting", s.light, false); } else if (s.dur) row("Ad duration", s.dur, true);
+      if (o.prices) row("Monthly rate", o.priceTxt(s) + (s.price != null ? "  /month, excl. VAT" : ""), false);
       var g = o.gurl(s);
       doc.setDrawColor(90, 70, 60); doc.line(x, y, x + cw, y); y += 18; muted(); doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setCharSpace(1.2); doc.text("LOCATION", x, y); doc.setCharSpace(0); y += 20;
       if (g) {
@@ -58,18 +59,18 @@ window.buildShortlistPDF = function (items, o) {
       foot((n + 2) + " / " + TOT);
     });
     // summary
-    var rows = items.map(function (s) { return [s.code, s.area, s.name, String(s.flab || (s.faces != null ? s.faces : "–")), s.sizes.map(o.dimOf).join(", "), o.gurl(s)]; });
+    var rows = items.map(function (s) { var r = [s.code, s.area, s.name, String(s.flab || (s.faces != null ? s.faces : "–")), s.sizes.map(o.dimOf).join(", ")]; if (o.prices) r.push(o.priceTxt(s)); r.push(o.gurl(s)); return r; });
     for (var pg = 0; pg < pages; pg++) {
       doc.addPage([W, H], "landscape"); doc.addImage(PB.d, "JPEG", 0, 0, W, H); label(30, 40, B[0], B[1]); white(); doc.setFont("helvetica", "bold"); doc.setFontSize(30); doc.text("SUMMARY", 30, 92);
-      var cols = [30, 92, 230, 480, 540, 770], hd = ["CODE", "AREA", "NAME", "FACES", "SIZE", "MAP"], y = 128;
+      var cols = o.prices ? [30, 92, 210, 420, 470, 640, 800] : [30, 92, 230, 480, 540, 770], hd = o.prices ? ["CODE", "AREA", "NAME", "FACES", "SIZE", "PRICE / MONTH", "MAP"] : ["CODE", "AREA", "NAME", "FACES", "SIZE", "MAP"], y = 128, MC = cols.length - 1;
       muted(); doc.setFontSize(8.5); doc.setCharSpace(1.2); hd.forEach(function (h, c) { doc.text(h, cols[c], y); }); doc.setCharSpace(0); y += 10;
       rows.slice(pg * per, pg * per + per).forEach(function (r) {
         doc.setDrawColor(90, 70, 60); doc.setLineWidth(.5); doc.line(30, y, 930, y); y += 17; doc.setFontSize(10.5);
-        r.forEach(function (v, c) { if (c == 5) { if (v) { orange(); doc.setFont("helvetica", "bold"); doc.textWithLink("Google Maps >", cols[c], y, { url: v }); } return; } white(); doc.setFont("helvetica", c == 2 || c == 0 ? "bold" : "normal"); doc.text(doc.splitTextToSize(v, (cols[c + 1] || 930) - cols[c] - 10)[0] || "", cols[c], y); });
+        r.forEach(function (v, c) { if (c == MC) { if (v) { orange(); doc.setFont("helvetica", "bold"); doc.textWithLink("Google Maps >", cols[c], y, { url: v }); } return; } white(); doc.setFont("helvetica", c == 2 || c == 0 ? "bold" : "normal"); doc.text(doc.splitTextToSize(v, (cols[c + 1] || 930) - cols[c] - 10)[0] || "", cols[c], y); });
         y += 9;
       });
       doc.line(30, y, 930, y);
-      if (pg == pages - 1) { y += 26; white(); doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text("Total: " + o.plural(N, unit) + "  ·  " + o.faces(items) + " faces", 30, y); }
+      if (pg == pages - 1) { y += 26; white(); doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text("Total: " + o.plural(N, unit) + "  ·  " + o.faces(items) + " faces" + (o.prices ? "  ·  " + o.totalTxt(items) + ", excl. VAT" : ""), 30, y); }
       foot((N + 2 + pg) + " / " + TOT);
     }
     doc.save("Solutions-Factory-Shortlist.pdf");

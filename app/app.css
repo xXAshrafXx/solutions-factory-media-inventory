@@ -264,3 +264,12 @@ html,body{height:100dvh}
 #panel::-webkit-scrollbar-track,.ag::-webkit-scrollbar-track,#grid::-webkit-scrollbar-track,.dlist::-webkit-scrollbar-track{background:transparent}
 #panel::-webkit-scrollbar-thumb,.ag::-webkit-scrollbar-thumb,#grid::-webkit-scrollbar-thumb,.dlist::-webkit-scrollbar-thumb{background:rgba(242,113,33,.45);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
 #panel::-webkit-scrollbar-thumb:hover,.ag::-webkit-scrollbar-thumb:hover,#grid::-webkit-scrollbar-thumb:hover,.dlist::-webkit-scrollbar-thumb:hover{background-color:var(--o)}
+
+/* prices (monthly rate) – hidden everywhere with one class */
+body.noprice .pr{display:none!important}
+.at em.pr,.tile em.pr,.it em.pr{display:block;font-style:normal;font-weight:700;color:var(--o2);font-size:12px;margin-top:2px}
+.at em.pr{padding:0 8px 8px;margin-top:-4px}
+.tile em.pr{font-size:13px;margin-top:4px}
+.spec.pr b{color:#fff}.spec.pr i{color:#cdb8aa}
+#pb.on{border-color:var(--o)}
+#pb:not(.on){opacity:.75}
